@@ -32,6 +32,8 @@ asking.
 # Python 3.14 only (requires-python >=3.14). The project venv is .venv in the repo.
 python3.14 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/aw-report :yesterday          # run against a local ActivityWatch server
+.venv/bin/aw-tag-untracked :today --out day.timeclock   # label untracked time (interactive)
+.venv/bin/aw-report --format timesheet --timeclock day.timeclock :today   # Billable time
 ```
 
 A `pip install -e` from another checkout (for example the main checkout) points `aw_report` at
@@ -79,7 +81,10 @@ Layers depend only downward: `cli` -> `pipeline` -> `core` -> `utils`. Keep it t
 | metrics | `pipeline/models.py` | `TimeslotDuration`, `PeriodMetrics`, `ReportTotals`, `ReportContext` |
 | render | `pipeline/timeline_render.py` | timeline view (`print_timeline_report`) |
 | render | `pipeline/report_render.py` | hierarchical view (`print_report`, summary and totals printers) |
-| render | `pipeline/timesheet_render.py` | text timesheet (`--format timesheet`; uses the whole terminal width; long names wrap onto indented lines; `--seconds` for HH:MM:SS, `--nanoseconds` for nine digits): per-period task rows from raw taskwarrior events clipped to each period; check-in/out and wall clock from the machine spans (timeslots of the selected sources, default tasks); Active (not-AFK), Tracked (time of the slots that carry events) and Untracked (empty time with no event, so Tracked + Untracked = wall clock) from the slots; layout as `samples/timesheet_report.py` |
+| render | `pipeline/timesheet_render.py` | text timesheet (`--format timesheet`; uses the whole terminal width; long names wrap onto indented lines; `--seconds` for HH:MM:SS, `--nanoseconds` for nine digits): per-period task rows from raw taskwarrior events clipped to each period; check-in/out and wall clock from the machine spans (timeslots of the selected sources, default tasks); Active (not-AFK), Tracked (time of the slots that carry events) and Untracked (empty time with no event, minus the Billable time of `--timeclock`, so Tracked + Untracked + Billable = wall clock) from the slots; layout as `samples/timesheet_report.py` |
+| timeclock (standalone) | `timeclock/` | hledger timeclock entries for untracked time: `model.py` (Entry, Row), `parser.py`, `writer.py`, `tagging.py` (rows, merge), `editor.py` (pure state and frame, `run_editor(rows, screen)`), `keys.py`, `screen.py` (`CursesScreen`, `curses_session`: the only terminal code). Imports only the standard library (test: `tests/unit/timeclock/test_isolation.py`); see `docs/TIMECLOCK_TAGGING.md` |
+| pipeline | `pipeline/untracked.py` | report side of the timeclock: `untracked_intervals(slots)`, `tagged_events(entries, intervals)` (entries clipped to untracked time, as timesheet events) |
+| cli | `cli/tag_untracked.py` | `aw-tag-untracked`: reads the period's untracked slots, runs the editor, writes the timeclock file (`--in` merged, `--out` or stdout); `session_factory` is the test seam for the terminal |
 | render | `pipeline/presenters.py` | thin wrappers around the two renderers (candidate for removal) |
 | utils | `utils/formatting.py` | durations, titles, column layout, `to_local_time` |
 | utils | `utils/profiling.py` | `TW_REPORT_PROFILE` stage timing (opt-in) |
@@ -126,6 +131,9 @@ Time metrics (domain definitions, keep them consistent in code and output):
 - **Online time**: AFK bucket total, AFK plus not-AFK.
 - **Active time**: not-AFK time only (online minus AFK).
 - **Offline time**: work done while the machine was off, for offline-tagged tasks only.
+- **Billable time** (timesheet with `--timeclock`): the tagged untracked time, from the timeclock
+  file, clipped to the untracked slots. Tracked tasks are not billable; `+OFFLINE` billability is
+  deferred (`docs/TIMECLOCK_TAGGING.md`).
 - `Total day = online + offline`.
 
 ## 7. Configuration
@@ -193,6 +201,10 @@ When you fix one of these: the strict xfail will fail; remove its marker and upd
   ActivityWatch (`tests/support/fake_aw.py`) and TaskWarrior stubs; `test_cli_golden.py` holds the
   golden matrix, `test_cli_paths.py` the flag and config paths.
 - `tests/integration/` - end-to-end checks against the same fakes; they run in the normal suite.
+- `tests/unit/timeclock/` - the timeclock package: parser, writer, tagging, editor driven by scripted
+  keys (no terminal), curses screen with a fake module and a pseudo-terminal.
+- `tests/characterization/test_cli_tag_untracked.py`, `test_cli_timesheet_timeclock.py` - the writer
+  CLI and the timesheet Billable output, through the fake ActivityWatch.
 - Stub the ActivityWatch client with `FakeActivityWatchClient`; stub `subprocess.run` for TaskWarrior
   calls; never call a real `task` binary or a live server from a test.
 
@@ -394,3 +406,10 @@ branch `development`.
 Open follow-ups (from the plan): the grand totals of the timesheet are one flowed line (not aligned);
 the timesheet CSV output is not implemented; the test-only formatting helpers in `utils/formatting.py`
 are not yet deprecated.
+
+### 13.7 Timeclock tagging of untracked time: implemented (uncommitted)
+
+`aw-tag-untracked` labels the untracked slots of a period with an account and a description, in an
+hledger timeclock file. `aw-report --format timesheet --timeclock FILE` reports the tagged time as
+Billable. Design, decisions and deferred items: `docs/TIMECLOCK_TAGGING.md`. Deferred: billable time
+for `+OFFLINE` tracked tasks, and editing slot boundaries.

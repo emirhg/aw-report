@@ -177,7 +177,8 @@ def _run(profiler: StageProfiler):
     try:
         # The timesheet defaults to the tasks source; --source tasks,afk adds system activity
         if args.format == "timesheet" and args.source is None:
-            sources = frozenset({"tasks"})
+            # --timeclock labels untracked time, which only the AFK slots can show
+            sources = frozenset({"tasks", "afk"}) if args.timeclock else frozenset({"tasks"})
         else:
             sources = parse_sources(args.source)
             # Detail that needs windows (--app, detail 3+) asks for them when --source is not given
@@ -199,6 +200,29 @@ def _run(profiler: StageProfiler):
             file=sys.stderr,
         )
         return 1
+    # --timeclock: read the entries first, so a bad file fails before anything is fetched
+    timeclock_entries = None
+    if args.timeclock is not None:
+        from aw_report.timeclock import TimeclockError, parse_timeclock
+
+        if args.format != "timesheet":
+            print("Error: --timeclock applies to --format timesheet only", file=sys.stderr)
+            return 1
+        if "afk" not in sources:
+            print(
+                "Error: --timeclock needs the afk source (--source includes afk)", file=sys.stderr
+            )
+            return 1
+        try:
+            with open(args.timeclock, encoding="utf-8") as handle:
+                text = handle.read()
+            timeclock_entries = parse_timeclock(text, local_zoneinfo(resolved_settings.timezone))
+        except OSError as read_error:
+            print(f"Error: cannot read {args.timeclock}: {read_error.strerror}", file=sys.stderr)
+            return 1
+        except TimeclockError as timeclock_error:
+            print(f"Error: {args.timeclock}: {timeclock_error}", file=sys.stderr)
+            return 1
     use_tasks = "tasks" in sources and not args.no_taskwarrior
     client = ActivityWatchClient(
         "tw-report", host=resolved_settings.aw_host, port=str(resolved_settings.aw_port)
@@ -656,19 +680,34 @@ def _run(profiler: StageProfiler):
             machine_slots_from_timeslots,
             print_timesheet_report,
         )
+        from aw_report.pipeline.untracked import tagged_events, untracked_intervals
 
         # Taskwarrior events are the timesheet's data: clipped per period, grouped by title,
         # with the same filters the timeline applies to its slots. Check-in and check-out come
         # from the timeslots of the selected sources (unfiltered: the machine's activity).
-        machine_spans = machine_slots_from_timeslots(
-            build_timeslot_timeline(
-                afk_events=afk_events or [],
-                window_events=window_events or [],
-                task_events=task_events_deduped or [],
-                day_start_hour=day_start_hour,
-                tz=local_zoneinfo(resolved_settings.timezone),
-            )
+        timeslots = build_timeslot_timeline(
+            afk_events=afk_events or [],
+            window_events=window_events or [],
+            task_events=task_events_deduped or [],
+            day_start_hour=day_start_hour,
+            tz=local_zoneinfo(resolved_settings.timezone),
         )
+        machine_spans = machine_slots_from_timeslots(timeslots)
+        # --timeclock: the tagged untracked time (filtered like the rows) is billable, and it is
+        # listed as task rows: account as project, description as task
+        billable_events = None
+        if timeclock_entries is not None:
+            billable_events = [
+                event
+                for event in tagged_events(timeclock_entries, untracked_intervals(timeslots))
+                if event_filter.should_include_entry(
+                    {
+                        "project": event.data["project"],
+                        "task": event.data["title"],
+                        "type": "regular",
+                    }
+                )
+            ]
         # Width: the configured terminal_width, else the real terminal when stdout is one, else None
         # (pipes and files get the fixed 78-column layout without a margin)
         columns = resolved_settings.terminal_width
@@ -685,7 +724,8 @@ def _run(profiler: StageProfiler):
                         "type": "regular",
                     }
                 )
-            ],
+            ]
+            + (billable_events or []),
             # --by-project is rejected for timesheet above, so the mode is day/week/month/year.
             mode=cast("Mode", grouping_mode),
             start=start_time,
@@ -697,6 +737,7 @@ def _run(profiler: StageProfiler):
             precision=(
                 "nanoseconds" if args.nanoseconds else "seconds" if args.seconds else "minutes"
             ),
+            billable_events=billable_events,
         )
         return 0
 

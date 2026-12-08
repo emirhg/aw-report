@@ -107,6 +107,9 @@ def print_report_summary(
     if first_event_time and last_event_time:
         first_str = to_local_time(first_event_time).strftime("%H:%M:%S")
         last_str = to_local_time(last_event_time).strftime("%H:%M:%S")
+        # BUG(period-header-date): the dates come from the UTC datetimes, but the times are local.
+        # In the evening (UTC-6, after about 18:00) the end date shows the next day, e.g.
+        # "to 2026-12-08 22:07:03" on 2026-12-07. Fix: use to_local_time(...).date(). Not fixed yet.
         first_date = first_event_time.date()
         last_date = last_event_time.date()
         window_str = f"({first_date} {first_str} to {last_date} {last_str})"
@@ -437,6 +440,8 @@ def print_report_header(
     width = get_terminal_width()
 
     print(title.center(width, "="))
+    # BUG(period-header-date): same as the timeline header above: start_time.date() and
+    # end_time.date() are UTC dates, so the local evening shows the next day. Not fixed yet.
     print(f"Period: {period} ({start_time.date()} to {end_time.date()})")
 
     if non_afk_time and first_event_time and last_event_time:
@@ -446,6 +451,8 @@ def print_report_header(
         afk_str = format_duration(afk_time) if afk_time else None
 
         # Format time window from actual non-afk events
+        # BUG(period-header-date): same UTC-date problem as the timeline header; see the comment at
+        # the first "Period" header in this file. Not fixed yet.
         first_date = first_event_time.date()
         last_date = last_event_time.date()
         first_time_str = to_local_time(first_event_time).strftime("%H:%M")

@@ -3,7 +3,8 @@
 Check-in, check-out and the wall clock come from the machine spans: the timeslots of the selected
 sources, clipped to each period. Active is the not-AFK time of those spans (needs the afk source;
 shown as "--" without it). Tracked is the time on taskwarrior tasks, offline work included, outside
-AFK. Untracked is the active time with no task. The per-task table is taskwarrior time, from the
+AFK. Untracked is the empty time left after Tracked and the tagged (Billable) time. The
+per-task table is taskwarrior time, from the
 raw events clipped to each period (slots lose the task uuid and can split one event). See
 CLAUDE.md section 13.
 """
@@ -73,6 +74,7 @@ class TimesheetPeriod:
     untracked_seconds: float
     wall_seconds: float
     tasks: tuple[TimesheetTask, ...]
+    billable_seconds: float | None = None  # None without --timeclock; tagged untracked time else
 
 
 def clock(seconds: float, precision: Precision = "minutes") -> str:
@@ -127,6 +129,17 @@ def _label(key: date, mode: Mode) -> str:
     return f"{first} - {last.strftime('%A, %b %d, %Y')}"
 
 
+def _clipped_seconds(events: list[Event], lo: datetime, hi: datetime) -> float:
+    """The time of the events inside [lo, hi), each clipped to it."""
+    total = 0.0
+    for event in events:
+        begin = max(event.timestamp, lo)
+        finish = min(event.timestamp + event.duration, hi)
+        if finish > begin:
+            total += (finish - begin).total_seconds()
+    return total
+
+
 def _summarise(
     ordered: list[Event],
     machine: list[MachineSlot],
@@ -134,8 +147,12 @@ def _summarise(
     hi: datetime,
     key: date,
     mode: Mode,
+    billable: list[Event] | None = None,
 ) -> TimesheetPeriod | None:
-    """One period's summary; None when no machine span or task event remains in [lo, hi)."""
+    """One period's summary; None when no machine span or task event remains in [lo, hi).
+
+    ``billable`` are the tagged untracked events (None without --timeclock).
+    """
     active = tracked = 0.0
     clipped: list[tuple[datetime, datetime]] = []
     known = False
@@ -177,15 +194,19 @@ def _summarise(
         )
     check_in = min(begin for begin, _ in clipped)
     check_out = max(end for _, end in clipped)
+    # Tagged time lies inside the empty time, so it leaves Untracked: no time is counted twice
+    billable_seconds = None if billable is None else _clipped_seconds(billable, lo, hi)
+    wall = (check_out - check_in).total_seconds()
     return TimesheetPeriod(
         label=_label(key, mode),
         check_in=check_in,
         check_out=check_out,
         active_seconds=active if known else None,
         tracked_seconds=tracked,
-        untracked_seconds=max((check_out - check_in).total_seconds() - tracked, 0.0),
-        wall_seconds=(check_out - check_in).total_seconds(),
+        untracked_seconds=max(wall - tracked - (billable_seconds or 0.0), 0.0),
+        wall_seconds=wall,
         tasks=tuple(tasks),
+        billable_seconds=billable_seconds,
     )
 
 
@@ -229,19 +250,22 @@ def build_timesheet(
     day_start_hour: int,
     tz: tzinfo,
     machine: Iterable[MachineSlot] | None = None,
+    billable_events: Iterable[Event] | None = None,
 ) -> list[TimesheetPeriod]:
     """Summaries of every period between ``start`` and ``end``, empty periods omitted.
 
     ``machine`` are the timeslots of the selected sources (see MachineSlot). When omitted, the
-    task events stand in for them: the tasks-only report.
+    task events stand in for them: the tasks-only report. ``billable_events`` are the tagged
+    untracked events; when given, every period reports its billable time.
     """
     ordered = sorted(events, key=lambda e: e.timestamp)
     spans = list(machine) if machine is not None else machine_slots_from_events(ordered)
+    billable = None if billable_events is None else list(billable_events)
     periods = []
     for key in bucket_starts(start.astimezone(tz), end.astimezone(tz), mode, day_start_hour):
         lo = day_boundary(key, day_start_hour, tz)
         hi = day_boundary(next_bucket_start(key, mode), day_start_hour, tz)
-        period = _summarise(ordered, spans, lo, hi, key, mode)
+        period = _summarise(ordered, spans, lo, hi, key, mode, billable)
         if period is not None:
             periods.append(period)
     return periods
@@ -324,31 +348,29 @@ def _amount(seconds: float | None, precision: Precision = "minutes") -> str:
 
 
 def _aligned(rows: list[list[str]], width: int) -> list[str]:
-    """Rows of "Label: value" parts, with the values of each column lined up on their right edge.
+    """Rows of "Label: value" parts, with the values of each column lined up on their left edge.
 
-    The spaces go between a label and its value, so every column of the block has the width of its
-    widest part; the separators line up. If the aligned rows would not fit ``width``, each row is
-    wrapped on its own instead.
+    Each column has one label width (its widest label, its colon and one space) and one value
+    width, so the values of a column start at the same place and the separators line up. If the
+    aligned rows would not fit ``width``, each row is wrapped on its own instead.
     """
     pairs = [[tuple(part.split(": ", 1)) for part in row] for row in rows]
     columns = max(len(row) for row in pairs)
-    # the width of a column: the widest "Label: value" in it
-    widths = [
-        max(
-            len(label) + 2 + len(value)
-            for row in pairs
-            if i < len(row)
-            for label, value in [row[i]]
-        )
+    label_widths = [
+        max(len(label) for row in pairs if i < len(row) for label, _ in [row[i]]) + 2
+        for i in range(columns)
+    ]
+    value_widths = [
+        max(len(value) for row in pairs if i < len(row) for _, value in [row[i]])
         for i in range(columns)
     ]
     lines = []
     for row in pairs:
-        cells = []
-        for i, (label, value) in enumerate(row):
-            gap = widths[i] - len(label) - 1 - len(value)  # at least one space after the colon
-            cells.append(f"{label}:{' ' * gap}{value}")
-        lines.append("   " + " | ".join(cells))
+        cells = [
+            f"{label}:".ljust(label_widths[i]) + value.ljust(value_widths[i])
+            for i, (label, value) in enumerate(row)
+        ]
+        lines.append("   " + " | ".join(cells).rstrip())
     if any(display_width(line) > width for line in lines):
         return [line for row in rows for line in _flow(row, width)]
     return lines
@@ -357,7 +379,8 @@ def _aligned(rows: list[list[str]], width: int) -> list[str]:
 def _period_lines(
     period: TimesheetPeriod, tz: tzinfo, precision: Precision, width: int
 ) -> list[str]:
-    """A period's times: Check-in, Check-out, Wall Clock, then Tracked, Untracked, Active."""
+    """A period's times: Check-in, Check-out, Wall Clock; then Tracked, Active; then Untracked
+    (and Billable when --timeclock is given)."""
     first = [
         f"Check-in: {_clock(period.check_in, tz, precision)}",
         f"Check-out: {_clock(period.check_out, tz, precision)}",
@@ -365,10 +388,12 @@ def _period_lines(
     ]
     second = [
         f"Tracked: {clock(period.tracked_seconds, precision)}",
-        f"Untracked: {clock(period.untracked_seconds, precision)}",
         f"Active: {_amount(period.active_seconds, precision)}",
     ]
-    return _aligned([first, second], width)
+    third = [f"Untracked: {clock(period.untracked_seconds, precision)}"]
+    if period.billable_seconds is not None:
+        third.append(f"Billable: {clock(period.billable_seconds, precision)}")
+    return _aligned([first, second, third], width)
 
 
 def _flow(parts: list[str], width: int) -> list[str]:
@@ -387,12 +412,16 @@ def _total_parts(periods: list[TimesheetPeriod], precision: Precision) -> list[s
     tracked = sum(p.tracked_seconds for p in periods)
     untracked = sum(p.untracked_seconds for p in periods)
     wall = sum(p.wall_seconds for p in periods)
-    return [
+    parts = [
         f"Tracked: {clock(tracked, precision)}",
         f"Untracked: {clock(untracked, precision)}",
         f"Active: {_amount(active, precision)}",
         f"Wall Clock: {clock(wall, precision)}",
     ]
+    if any(p.billable_seconds is not None for p in periods):
+        billable = sum(p.billable_seconds or 0.0 for p in periods)
+        parts.insert(2, f"Billable: {clock(billable, precision)}")
+    return parts
 
 
 def _task_rows(
@@ -470,8 +499,11 @@ def print_timesheet_report(
     machine: Iterable[MachineSlot] | None = None,
     columns: int | None = None,
     precision: Precision = "minutes",
+    billable_events: Iterable[Event] | None = None,
 ) -> None:
     """Print the report for a terminal of ``columns`` (None: not a terminal, 78 wide)."""
-    periods = build_timesheet(events, mode, start, end, day_start_hour, tz, machine)
+    periods = build_timesheet(
+        events, mode, start, end, day_start_hour, tz, machine, billable_events
+    )
     for line in format_timesheet(periods, mode, tz, layout(columns), precision):
         print(line)

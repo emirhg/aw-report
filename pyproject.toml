@@ -23,6 +23,7 @@ dev = [
 
 [project.scripts]
 aw-report = "aw_report.cli.main:main"
+aw-tag-untracked = "aw_report.cli.tag_untracked:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

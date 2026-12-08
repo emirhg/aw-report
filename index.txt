@@ -40,6 +40,17 @@ Read CLAUDE.md first (goal, rules, gates) and docs/ARCHITECTURE.md (design).
   utils/formatting.py                        591  durations, titles, column layout, to_local_time
   utils/profiling.py                          59  TW_REPORT_PROFILE stage timing (opt-in)
 
+  cli/tag_untracked.py                       197  aw-tag-untracked: untracked slots, editor, timeclock output
+  pipeline/untracked.py                       62  timeclock to report: untracked intervals, tagged events
+  timeclock/__init__.py                       31  timeclock package exports (standard library only)
+  timeclock/editor.py                        301  editor state, key handling, frame rendering, run_editor
+  timeclock/keys.py                           52  key events and decoding of typed text
+  timeclock/model.py                          63  Entry, Row (status), TimeclockError
+  timeclock/parser.py                         96  hledger timeclock parser (pairs, comments, errors)
+  timeclock/screen.py                        100  CursesScreen and curses_session (tty redirection)
+  timeclock/tagging.py                        79  rows for untracked intervals; merge into entries
+  timeclock/writer.py                         42  hledger timeclock writer
+
   total 9993 lines
 
 ## Tests (tests/)
@@ -53,6 +64,7 @@ Read CLAUDE.md first (goal, rules, gates) and docs/ARCHITECTURE.md (design).
   pyproject.toml               metadata, pytest/coverage/ruff/mypy configuration (fail_under = 100)
   .github/workflows/ci.yml     CI: pytest with branch coverage, ruff, mypy on Python 3.14
   bin/aw-report                development wrapper
+  bin/aw-tag-untracked         development wrapper for aw-tag-untracked
   docs/ARCHITECTURE.md         design
   docs/EXTRA_BUCKETS_FINDINGS  parked browser/vim/tmux bucket findings
   docs/OPTIMIZATION_OPPORTUNITIES.md, docs/PERIOD_CONSOLIDATION.md   older design notes

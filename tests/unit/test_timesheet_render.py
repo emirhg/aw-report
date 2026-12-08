@@ -429,11 +429,69 @@ def test_the_period_block_lines_up_the_values_of_each_column():
     lines = _aligned(
         [
             ["Check-in: 07:17:03", "Check-out: 23:45:48", "Wall Clock: 16:28:45"],
-            ["Tracked: 04:43:31", "Untracked: 11:45:14", "Active: 03:15:29"],
+            ["Tracked: 04:43:31", "Active: --"],
+            ["Untracked: 11:45:14"],
         ],
         100,
     )
     assert lines == [
-        "   Check-in: 07:17:03 | Check-out: 23:45:48 | Wall Clock: 16:28:45",
-        "   Tracked:  04:43:31 | Untracked: 11:45:14 | Active:     03:15:29",
+        "   Check-in:  07:17:03 | Check-out: 23:45:48 | Wall Clock: 16:28:45",
+        "   Tracked:   04:43:31 | Active:    --",
+        "   Untracked: 11:45:14",
     ]
+
+
+class TestBillableTime:
+    """Billable time per period (from --timeclock): clipped to each period, None when not asked."""
+
+    def _machine(self, day: int, hour: int) -> list:
+        from aw_report.pipeline.timesheet_render import MachineSlot
+
+        start = datetime(2026, 11, day, hour, 0, tzinfo=UTC)
+        return [
+            MachineSlot(
+                start=start,
+                end=start + timedelta(hours=1),
+                active_seconds=0.0,
+                has_events=False,
+                has_afk_state=True,
+            )
+        ]
+
+    def test_billable_time_is_clipped_to_each_period(self):
+        from aw_report.pipeline.timesheet_render import build_timesheet
+
+        machine = self._machine(2, 9) + self._machine(3, 9)
+        tagged = [
+            Event(
+                timestamp=datetime(2026, 11, 2, 9, 30, tzinfo=UTC),
+                duration=timedelta(minutes=45),
+                data={"project": "Climb", "title": "Visit"},
+            )
+        ]
+        periods = build_timesheet(
+            [],
+            "day",
+            datetime(2026, 11, 2, tzinfo=UTC),
+            datetime(2026, 11, 4, tzinfo=UTC),
+            0,
+            UTC,
+            machine,
+            tagged,
+        )
+        # day 2 holds the 45 minutes; day 3 has no tagged time at all
+        assert [p.billable_seconds for p in periods] == [2700.0, 0.0]
+
+    def test_without_billable_events_no_period_reports_billable_time(self):
+        from aw_report.pipeline.timesheet_render import build_timesheet
+
+        periods = build_timesheet(
+            [],
+            "day",
+            datetime(2026, 11, 2, tzinfo=UTC),
+            datetime(2026, 11, 3, tzinfo=UTC),
+            0,
+            UTC,
+            self._machine(2, 9),
+        )
+        assert periods and periods[0].billable_seconds is None

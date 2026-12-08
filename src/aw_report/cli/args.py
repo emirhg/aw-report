@@ -65,6 +65,7 @@ def reorder_arguments(argv: list[str]) -> list[str]:
                     "--day-start-hour",
                     "--source",
                     "--format",
+                    "--timeclock",
                 ]
             ):
                 optional_args.append(argv[i + 1])
@@ -225,6 +226,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Data to read, comma-separated: tasks, afk, window (default: tasks,afk). "
             "Example: --source tasks reports tracked task time only, without AFK or windows."
+        ),
+    )
+    parser.add_argument(
+        "--timeclock",
+        default=None,
+        metavar="FILE",
+        help=(
+            "With --format timesheet: an hledger timeclock file written by aw-tag-untracked. "
+            "Its entries on untracked time are shown as Billable and as task rows "
+            "(account = project, description = task)."
         ),
     )
     parser.add_argument(
