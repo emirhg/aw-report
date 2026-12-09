@@ -87,9 +87,10 @@ def test_a_tagged_gap_is_written_to_stdout_as_a_timeclock_pair(monkeypatch, caps
     assert out == (f"i {GAP_START}  Climb:Higuera  Site visit\no {GAP_END}\n")
 
 
-def test_only_the_afk_and_taskwarrior_buckets_are_read(monkeypatch, capsys):
+def test_only_the_afk_bucket_is_read(monkeypatch, capsys):
+    """Inactive time comes from the AFK bucket alone: taskwarrior does not change the offer."""
     _out, _err, _code, client = run(monkeypatch, capsys, [DAY], gap_day(), keys=TAG_ONE)
-    assert {call["bucket_id"] for call in client.calls} == {AFK, TASKS}
+    assert {call["bucket_id"] for call in client.calls} == {AFK}
 
 
 def test_out_writes_the_file_and_stdout_stays_empty(monkeypatch, capsys, tmp_path):

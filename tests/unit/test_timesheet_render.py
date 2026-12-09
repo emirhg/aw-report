@@ -8,16 +8,16 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from aw_report.core.event import Event
 
+from aw_report.core.event import Event
 from aw_report.core.filtering import NO_TASK
 from aw_report.pipeline.timesheet_render import (
     bucket_key,
     bucket_starts,
     build_timesheet,
+    clock,
     format_timesheet,
     print_timesheet_report,
-    clock,
 )
 
 TZ = ZoneInfo("America/Mexico_City")
@@ -279,7 +279,7 @@ class TestWrapping:
     def test_words_wrap_greedily_and_continuation_lines_are_indented(self):
         from aw_report.pipeline.timesheet_render import _pack
 
-        lines = _pack("Optimizar la generación de reporte mensual".split(" "), 16, "  ", " ")
+        lines = _pack(["Optimizar", "la", "generación", "de", "reporte", "mensual"], 16, "  ", " ")
         assert lines[0] == "Optimizar la"
         assert all(line.startswith("  ") for line in lines[1:])
         assert (
@@ -441,57 +441,131 @@ def test_the_period_block_lines_up_the_values_of_each_column():
     ]
 
 
-class TestBillableTime:
-    """Billable time per period (from --timeclock): clipped to each period, None when not asked."""
+class TestMachinePieces:
+    """The counters and rows of the timesheet, from machine pieces (the slots of the sources)."""
 
-    def _machine(self, day: int, hour: int) -> list:
+    DAY_START = datetime(2026, 11, 2, tzinfo=UTC)
+    DAY_END = datetime(2026, 11, 3, tzinfo=UTC)
+
+    def _at(self, hour: float) -> datetime:
+        return datetime(2026, 11, 2, tzinfo=UTC) + timedelta(hours=hour)
+
+    def _piece(self, start: float, end: float, **kwargs):
         from aw_report.pipeline.timesheet_render import MachineSlot
 
-        start = datetime(2026, 11, day, hour, 0, tzinfo=UTC)
-        return [
-            MachineSlot(
-                start=start,
-                end=start + timedelta(hours=1),
-                active_seconds=0.0,
+        fields = {"active_seconds": 0.0, "has_events": True, "has_afk_state": True, **kwargs}
+        return MachineSlot(start=self._at(start), end=self._at(end), **fields)
+
+    def _period(self, pieces, keep=None, with_billable=False):
+        from aw_report.pipeline.timesheet_render import build_timesheet
+
+        [period] = build_timesheet(
+            [], "day", self.DAY_START, self.DAY_END, 0, UTC, pieces, keep, with_billable
+        )
+        return period
+
+    def test_a_task_is_counted_once_however_many_pieces_it_has(self):
+        period = self._period(
+            [
+                self._piece(0, 1, project="Climb", title="Visit", task_key="a"),
+                self._piece(2, 3, project="Climb", title="Visit", task_key="a"),
+            ]
+        )
+        [task] = period.tasks
+        assert (task.seconds, task.count) == (7200.0, 1)
+
+    def test_two_tasks_in_one_group_are_two(self):
+        period = self._period(
+            [
+                self._piece(0, 1, project="Climb", title="Visit", task_key="a"),
+                self._piece(2, 3, project="Climb", title="Visit", task_key="b"),
+            ]
+        )
+        assert period.tasks[0].count == 2
+
+    def test_inactive_time_is_the_untagged_afk_and_gap_time(self):
+        period = self._period(
+            [
+                self._piece(0, 1, has_events=True, inactive=False),
+                self._piece(1, 2, has_events=True, inactive=True),
+                self._piece(2, 3, has_events=False, inactive=True),
+            ]
+        )
+        assert period.inactive_seconds == 2 * 3600.0
+        assert period.tracked_seconds == 2 * 3600.0
+        assert period.untracked_seconds == 3600.0
+
+    def test_inactive_is_unknown_without_the_afk_source(self):
+        period = self._period([self._piece(0, 1, has_afk_state=False, has_events=True)])
+        assert period.inactive_seconds is None
+        assert period.active_seconds is None
+
+    def test_a_tagged_piece_leaves_tracked_and_untracked_and_is_billable(self):
+        period = self._period(
+            [
+                self._piece(
+                    0,
+                    1,
+                    inactive=True,
+                    has_events=False,
+                    tagged=True,
+                    project="Climb",
+                    title="Visit",
+                    task_key=("entry", 0),
+                ),
+                self._piece(1, 2, has_events=True, project="Office", title="Review", task_key="r"),
+                self._piece(2, 3, has_events=False, inactive=True),
+            ],
+            with_billable=True,
+        )
+        assert period.billable_seconds == 3600.0
+        assert period.tracked_seconds == 3600.0
+        assert period.untracked_seconds == 3600.0  # the gap; the tagged hour is not empty
+        assert period.wall_seconds == 3 * 3600.0
+        assert [t.title for t in period.tasks] == ["Review", "Visit"]
+
+    def test_the_filter_hides_rows_and_billable_but_not_the_counters(self):
+        pieces = [
+            self._piece(
+                0,
+                1,
+                inactive=True,
                 has_events=False,
-                has_afk_state=True,
-            )
+                tagged=True,
+                project="Climb",
+                title="Visit",
+                task_key=("entry", 0),
+            ),
+            self._piece(1, 2, has_events=True, project="Office", title="Review", task_key="r"),
         ]
+        period = self._period(
+            pieces, keep=lambda project, task: project == "Office", with_billable=True
+        )
+        assert [t.title for t in period.tasks] == ["Review"]
+        assert period.billable_seconds == 0.0
+        assert period.tracked_seconds == 3600.0
+        assert period.untracked_seconds == 0.0  # the tagged hour still leaves the empty time
 
-    def test_billable_time_is_clipped_to_each_period(self):
+    def test_without_timeclock_there_is_no_billable_counter(self):
+        period = self._period([self._piece(0, 1, project="Climb", title="Visit", task_key="a")])
+        assert period.billable_seconds is None
+
+    def test_the_fallback_from_task_events_counts_each_event(self):
+        from aw_report.core.event import Event
         from aw_report.pipeline.timesheet_render import build_timesheet
 
-        machine = self._machine(2, 9) + self._machine(3, 9)
-        tagged = [
+        events = [
             Event(
-                timestamp=datetime(2026, 11, 2, 9, 30, tzinfo=UTC),
-                duration=timedelta(minutes=45),
+                timestamp=self._at(0),
+                duration=timedelta(hours=1),
                 data={"project": "Climb", "title": "Visit"},
-            )
+            ),
+            Event(
+                timestamp=self._at(2),
+                duration=timedelta(hours=1),
+                data={"project": "Climb", "title": "Visit"},
+            ),
         ]
-        periods = build_timesheet(
-            [],
-            "day",
-            datetime(2026, 11, 2, tzinfo=UTC),
-            datetime(2026, 11, 4, tzinfo=UTC),
-            0,
-            UTC,
-            machine,
-            tagged,
-        )
-        # day 2 holds the 45 minutes; day 3 has no tagged time at all
-        assert [p.billable_seconds for p in periods] == [2700.0, 0.0]
-
-    def test_without_billable_events_no_period_reports_billable_time(self):
-        from aw_report.pipeline.timesheet_render import build_timesheet
-
-        periods = build_timesheet(
-            [],
-            "day",
-            datetime(2026, 11, 2, tzinfo=UTC),
-            datetime(2026, 11, 3, tzinfo=UTC),
-            0,
-            UTC,
-            self._machine(2, 9),
-        )
-        assert periods and periods[0].billable_seconds is None
+        [period] = build_timesheet(events, "day", self.DAY_START, self.DAY_END, 0, UTC)
+        assert (period.tasks[0].seconds, period.tasks[0].count) == (7200.0, 2)
+        assert period.inactive_seconds is None

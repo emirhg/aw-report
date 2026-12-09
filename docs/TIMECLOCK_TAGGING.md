@@ -20,11 +20,18 @@ be billed. Two tools:
   `o YYYY-MM-DD HH:MM:SS`, local time, second precision. Account and description are separated by
   two spaces or a tab. Blank lines and `#`, `;`, `*` comments are skipped. Unclosed `i` lines,
   overlapping entries, and an `o` without `i` are errors, with the line number.
-- **What is tagged**: only untracked slots (`afk_state == "untracked"` and no task). They are
-  rounded inward to whole seconds, and touching slots are one interval.
-- **Billable** = the tagged time inside untracked intervals. Tracked time, including `+OFFLINE`
-  tasks, is not billable (offline billability is deferred). Entries outside untracked time are
-  read and ignored.
+- **What is tagged**: the inactive intervals, from the AFK bucket alone: AFK periods and the
+  untracked gaps between AFK events of a day. Taskwarrior is not read by the tagger, so a task never
+  changes what is offered. Touching intervals are one row. They are rounded inward to whole seconds.
+- **The file takes over**: inside an entry the time is tagged. It leaves the task rows and Tracked,
+  and it is not counted again as Inactive or Untracked. A task running inside a tagged stretch loses
+  that time. Time outside every entry keeps its own data. Entries outside inactive time are ignored.
+- **Billable** = the tagged time. Tracked time, including `+OFFLINE` tasks, is not billable
+  (offline billability is deferred).
+- **Inactive** (timesheet) = the untagged AFK and gap time. Inactive and Untracked both include the
+  gaps; Untracked is the empty time, Inactive is the machine being away.
+- **Filters**: `--project` and the config's `exclude_projects` hide rows and Billable of the excluded
+  entries. They never change Tracked, Untracked or Inactive.
 - **Project names**: colons in the account become dots (`Climb:Higuera` -> `Climb.Higuera`).
 - **Output**: `--in` keeps every entry of the file that is not replaced. A row is replaced when an
   entry has exactly its span. Clearing a row's account removes its entry. The output is sorted by
@@ -39,12 +46,12 @@ be billed. Two tools:
 - **Terminal**: `curses` (standard library, Linux and macOS). The editor needs a terminal even when
   the output is redirected: `curses_session` points file descriptors 0 and 1 at `/dev/tty` and
   restores them. Without a terminal the tool exits 1 with a message.
-- **Timesheet**: with `--timeclock` the default sources are `tasks,afk` (the editor's slots need the
+- **Timesheet**: with `--timeclock` the default sources are `tasks,afk` (the inactive time needs the
   AFK data), so the period span is the machine's day. An explicit `--source` without `afk` is an
-  error. Billable is shown on the Untracked line of each period and in the grand totals, after
-  Untracked. The tagged pieces appear as task rows (filtered by `--project`, `--task`, and so on).
-  Tracked is not changed by the tags. Untracked is the empty time minus the tagged time, so each
-  stretch of time is counted once: Tracked + Untracked + Billable = Wall Clock.
+  error. The third line of each period is Untracked, Inactive and Billable. Task rows come from the
+  machine pieces: the primary task of each slot, so overlapping tasks count once, and Count is the
+  number of distinct tasks. Untracked is the empty time minus the tagged time, so each stretch of
+  time is counted once: Tracked + Untracked + Billable = Wall Clock (without a filter).
 
 ## Module layout
 
@@ -59,8 +66,8 @@ be billed. Two tools:
     screen)`. The `Screen` protocol is the injection point: tests pass scripted keys.
   - `keys.py`: `Key` events and the decoding of typed text.
   - `screen.py`: `CursesScreen` and `curses_session` (the only code that touches a terminal).
-- `src/aw_report/pipeline/untracked.py`: the report side: `untracked_intervals(slots)`,
-  `tagged_events(entries, intervals)`, `account_to_project`.
+- `src/aw_report/pipeline/untracked.py`: the report side: `inactive_intervals(slots)`,
+  `apply_timeclock(machine, entries)`, `account_to_project`.
 - `src/aw_report/cli/tag_untracked.py`: the writer CLI. Its `session_factory` argument is the test
   seam for the terminal.
 
@@ -71,8 +78,8 @@ be billed. Two tools:
   `tests/unit/test_timesheet_render.py::TestBillableTime`.
 - Characterization: `tests/characterization/test_cli_tag_untracked.py` (stdout and file output,
   merging, removal, errors, timezone, the default terminal seam) and
-  `tests/characterization/test_cli_timesheet_timeclock.py` (Billable in the report, filters,
-  errors).
+  `tests/characterization/test_cli_timesheet_timeclock.py` (Billable in the report, the override
+  of task time, filters, errors).
 
 ## Deferred
 

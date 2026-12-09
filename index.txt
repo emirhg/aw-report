@@ -40,7 +40,7 @@ Read CLAUDE.md first (goal, rules, gates) and docs/ARCHITECTURE.md (design).
   utils/formatting.py                        591  durations, titles, column layout, to_local_time
   utils/profiling.py                          59  TW_REPORT_PROFILE stage timing (opt-in)
 
-  cli/tag_untracked.py                       197  aw-tag-untracked: untracked slots, editor, timeclock output
+  cli/tag_untracked.py                       197  aw-tag-untracked: inactive intervals (AFK bucket), editor, timeclock output
   pipeline/untracked.py                       62  timeclock to report: untracked intervals, tagged events
   timeclock/__init__.py                       31  timeclock package exports (standard library only)
   timeclock/editor.py                        301  editor state, key handling, frame rendering, run_editor

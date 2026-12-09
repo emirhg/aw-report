@@ -145,7 +145,7 @@ def _run(profiler: StageProfiler):
         fetch_events,
         get_events,
     )
-    from aw_report.core.filtering import NO_PROJECT, NO_TASK, EventFilter, _is_unassigned_project
+    from aw_report.core.filtering import EventFilter, _is_unassigned_project
     from aw_report.core.period import PERIOD_TOKENS, local_zoneinfo, parse_period
     from aw_report.core.report_slot import ReportTimelineSlot
     from aw_report.core.timeslot_builder import build_timeslot_timeline
@@ -680,11 +680,11 @@ def _run(profiler: StageProfiler):
             machine_slots_from_timeslots,
             print_timesheet_report,
         )
-        from aw_report.pipeline.untracked import tagged_events, untracked_intervals
+        from aw_report.pipeline.untracked import apply_timeclock
 
-        # Taskwarrior events are the timesheet's data: clipped per period, grouped by title,
-        # with the same filters the timeline applies to its slots. Check-in and check-out come
-        # from the timeslots of the selected sources (unfiltered: the machine's activity).
+        # Taskwarrior and the AFK bucket give the timesheet's pieces (the timeslots of the selected
+        # sources, unfiltered: the machine's activity). The timeclock entries then take over the
+        # inactive time they cover, so no time is counted twice.
         timeslots = build_timeslot_timeline(
             afk_events=afk_events or [],
             window_events=window_events or [],
@@ -693,39 +693,22 @@ def _run(profiler: StageProfiler):
             tz=local_zoneinfo(resolved_settings.timezone),
         )
         machine_spans = machine_slots_from_timeslots(timeslots)
-        # --timeclock: the tagged untracked time (filtered like the rows) is billable, and it is
-        # listed as task rows: account as project, description as task
-        billable_events = None
         if timeclock_entries is not None:
-            billable_events = [
-                event
-                for event in tagged_events(timeclock_entries, untracked_intervals(timeslots))
-                if event_filter.should_include_entry(
-                    {
-                        "project": event.data["project"],
-                        "task": event.data["title"],
-                        "type": "regular",
-                    }
-                )
-            ]
+            machine_spans = apply_timeclock(machine_spans, timeclock_entries)
         # Width: the configured terminal_width, else the real terminal when stdout is one, else None
         # (pipes and files get the fixed 78-column layout without a margin)
         columns = resolved_settings.terminal_width
         if columns is None and sys.stdout.isatty():
             columns = get_terminal_width()
+
+        def shown(project: str, task: str) -> bool:
+            """The project filter: it hides rows and Billable, never the counters."""
+            return event_filter.should_include_entry(
+                {"project": project, "task": task, "type": "regular"}
+            )
+
         print_timesheet_report(
-            [
-                event
-                for event in task_events_deduped or []
-                if event_filter.should_include_entry(
-                    {
-                        "project": event.data.get("project") or NO_PROJECT,
-                        "task": event.data.get("title") or NO_TASK,
-                        "type": "regular",
-                    }
-                )
-            ]
-            + (billable_events or []),
+            [],
             # --by-project is rejected for timesheet above, so the mode is day/week/month/year.
             mode=cast("Mode", grouping_mode),
             start=start_time,
@@ -737,7 +720,8 @@ def _run(profiler: StageProfiler):
             precision=(
                 "nanoseconds" if args.nanoseconds else "seconds" if args.seconds else "minutes"
             ),
-            billable_events=billable_events,
+            keep=shown,
+            with_billable=timeclock_entries is not None,
         )
         return 0
 

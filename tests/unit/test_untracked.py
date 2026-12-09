@@ -1,11 +1,12 @@
-"""The report side of the timeclock tagging: untracked intervals and entries clipped to them."""
+"""The report side of the timeclock tagging: inactive intervals, and the entries applied to the
+inactive pieces of the timesheet."""
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 from aw_report.core.filtering import NO_TASK
 from aw_report.core.report_slot import ReportTimelineSlot
-from aw_report.pipeline.untracked import account_to_project, tagged_events, untracked_intervals
+from aw_report.pipeline.timesheet_render import MachineSlot
+from aw_report.pipeline.untracked import account_to_project, apply_timeclock, inactive_intervals
 from aw_report.timeclock import Entry
 
 BASE = datetime(2026, 12, 7, 9, 0, 0, tzinfo=UTC)
@@ -25,67 +26,97 @@ def slot(start: float, end: float, afk_state=None, task=None) -> ReportTimelineS
     )
 
 
+def piece(start: float, end: float, **kwargs) -> MachineSlot:
+    fields = {"active_seconds": 0.0, "has_events": True, "has_afk_state": True, **kwargs}
+    return MachineSlot(start=at(start), end=at(end), **fields)
+
+
+def entry(start: float, end: float, account: str = "Climb:Higuera", text: str = "") -> Entry:
+    return Entry(start=at(start), end=at(end), account=account, description=text)
+
+
 def test_an_account_becomes_a_dotted_project_name():
     assert account_to_project("Climb:Higuera:Site") == "Climb.Higuera.Site"
     assert account_to_project("Office") == "Office"
 
 
-def test_only_untracked_slots_without_a_task_are_intervals():
+def test_inactive_intervals_are_the_afk_and_gap_slots_whatever_the_task():
+    task = object()
     slots = [
         slot(0, 1, "untracked"),
         slot(1, 2, "not-afk"),
         slot(2, 3, "afk"),
-        slot(3, 4, "untracked", task=SimpleNamespace(project="Climb")),
+        slot(3, 4, "untracked", task=task),
         slot(4, 5, None),
     ]
-    assert untracked_intervals(slots) == [(at(0), at(1))]
+    assert inactive_intervals(slots) == [(at(0), at(1)), (at(2), at(4))]
 
 
-def test_touching_and_overlapping_untracked_slots_are_one_interval():
-    slots = [slot(2, 3, "untracked"), slot(0, 1, "untracked"), slot(1, 2, "untracked")]
-    assert untracked_intervals(slots) == [(at(0), at(3))]
+def test_touching_afk_and_gap_slots_are_one_interval():
+    assert inactive_intervals([slot(0, 1, "afk"), slot(1, 3, "untracked")]) == [(at(0), at(3))]
 
 
-def test_separate_untracked_slots_stay_separate_and_sorted():
-    slots = [slot(4, 5, "untracked"), slot(0, 1, "untracked")]
-    assert untracked_intervals(slots) == [(at(0), at(1)), (at(4), at(5))]
+def test_no_inactive_slot_means_no_interval():
+    assert inactive_intervals([slot(0, 1, "not-afk")]) == []
 
 
-def test_no_untracked_slots_give_no_intervals():
-    assert untracked_intervals([slot(0, 1, "not-afk")]) == []
-
-
-def test_an_entry_inside_an_interval_becomes_one_event_with_project_and_task():
-    events = tagged_events([Entry(at(0.5), at(0.75), "Climb:Higuera", "Visit")], [(at(0), at(1))])
-    [event] = events
-    assert event.timestamp == at(0.5)
-    assert event.duration == timedelta(minutes=15)
-    assert event.data == {"project": "Climb.Higuera", "title": "Visit"}
-
-
-def test_an_entry_without_a_description_is_the_no_task_title():
-    [event] = tagged_events([Entry(at(0), at(1), "Office")], [(at(0), at(2))])
-    assert event.data["title"] == NO_TASK
-
-
-def test_an_entry_is_clipped_to_each_interval_it_crosses():
-    entry = Entry(at(0.5), at(3), "Climb", "Visit")
-    events = tagged_events([entry], [(at(0), at(1)), (at(2), at(4))])
-    assert [(e.timestamp, e.duration) for e in events] == [
-        (at(0.5), timedelta(hours=0.5)),
-        (at(2), timedelta(hours=1)),
+def test_an_entry_inside_an_inactive_piece_takes_it_over():
+    machine = [
+        piece(
+            0, 2, inactive=True, active_seconds=0.0, project="Office", title="Review", task_key="t"
+        )
     ]
+    pieces = apply_timeclock(machine, [entry(0.5, 1.0, text="Visit")])
+    assert [(p.start, p.end) for p in pieces] == [
+        (at(0), at(0.5)),
+        (at(0.5), at(1)),
+        (at(1), at(2)),
+    ]
+    before, inside, after = pieces
+    # outside the entry the piece keeps its task and its events
+    assert (before.project, before.title, before.task_key, before.has_events) == (
+        "Office",
+        "Review",
+        "t",
+        True,
+    )
+    assert after.task_key == "t" and after.has_events and not after.tagged
+    # inside the entry the time is tagged: no events, the entry's names
+    assert inside.tagged and not inside.has_events and inside.inactive
+    assert (inside.project, inside.title) == ("Climb.Higuera", "Visit")
 
 
-def test_time_outside_the_untracked_intervals_is_ignored():
-    entry = Entry(at(5), at(6), "Climb", "Visit")
-    assert tagged_events([entry], [(at(0), at(1))]) == []
+def test_an_entry_without_a_description_is_no_task():
+    machine = [piece(0, 1, inactive=True)]
+    [tagged] = apply_timeclock(machine, [entry(0, 1, text="")])
+    assert tagged.title == NO_TASK
 
 
-def test_an_entry_touching_an_interval_only_at_its_edge_gives_nothing():
-    entry = Entry(at(1), at(2), "Climb", "Visit")
-    assert tagged_events([entry], [(at(0), at(1))]) == []
+def test_active_time_is_prorated_over_the_pieces():
+    machine = [piece(0, 4, inactive=True, active_seconds=3600.0)]
+    pieces = apply_timeclock(machine, [entry(1, 3)])
+    assert sum(p.active_seconds for p in pieces) == 3600.0
+    assert [round(p.active_seconds) for p in pieces] == [900, 1800, 900]
 
 
-def test_no_entries_give_no_events():
-    assert tagged_events([], [(at(0), at(1))]) == []
+def test_active_pieces_are_never_split():
+    active = piece(0, 2, inactive=False)
+    assert apply_timeclock([active], [entry(0.5, 1.5)]) == [active]
+
+
+def test_an_entry_outside_the_inactive_piece_changes_nothing():
+    machine = [piece(0, 1, inactive=True)]
+    assert apply_timeclock(machine, [entry(5, 6)]) == machine
+
+
+def test_several_entries_inside_one_piece_each_take_their_own_part():
+    machine = [piece(0, 3, inactive=True)]
+    pieces = apply_timeclock(
+        machine, [entry(0.5, 1, "Climb:A", "one"), entry(2, 2.5, "Office", "two")]
+    )
+    tagged = [(p.project, p.title, p.task_key) for p in pieces if p.tagged]
+    assert tagged == [
+        ("Climb.A", "one", ("entry", 0)),
+        ("Office", "two", ("entry", 1)),
+    ]
+    assert sum((p.end - p.start).total_seconds() for p in pieces) == 3 * 3600

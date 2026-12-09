@@ -259,30 +259,35 @@ aw-report :today --detail-level 3
 ## Features in Detail
 
 #### Timesheet View (`--format timesheet`)
-A per-period text timesheet: check-in and check-out, the wall-clock span, the active, tracked and
-untracked time, then one row per task with project, hours and count. The span comes from the timeslots
+A per-period text timesheet: check-in and check-out, the wall-clock span, the active, tracked,
+untracked and inactive time, then one row per task with project, hours and count. The span comes from the timeslots
 of the selected sources: by default only tasks (so the span is the tracked tasks), and with
 `--source tasks,afk` (or `window`) it is the machine's activity, whatever the task:
 ```
 📅 Monday, Nov 09, 2026
    Check-in:  06:31 | Check-out: 07:04 | Wall Clock: 00:34
    Tracked:   00:34 | Active:    --
-   Untracked: 00:00
+   Untracked: 00:00 | Inactive:  --
 ------------------------------------------------------------------------------
     Project              | Task Title                             | Hours  | Count
 ```
 Times are HH:MM (rounded to the minute, 24-hour clock). `--seconds` shows HH:MM:SS, and the check-in and check-out clock
 with seconds. `--nanoseconds` shows HH:MM:SS.nnnnnnnnn; the start and end come from
 the exact timestamps (ActivityWatch records microseconds, so the last three digits are 000), and Tracked
-plus Untracked plus Billable equals Wall Clock at that precision. The period's times are:
+plus Untracked plus Billable equals Wall Clock at that precision (a project filter can leave some of
+the tagged time out of Billable, see below). The period's times are:
 - **Tracked**: the time covered by timeslots that carry events of the selected sources (tasks, AFK or
   window), AFK included.
 - **Untracked**: the empty time: stretches between check-in and check-out where no event was reported,
-  whatever the source, minus the Billable time (so the tagged time is not counted twice). This is
-  not the timeline's UNTRACKED column, which is AFK-gap time.
+  whatever the source, minus the tagged time (so the tagged time is not counted twice). This is not
+  the timeline's UNTRACKED column, which is AFK-gap time.
+- **Inactive**: the machine was away: the AFK periods plus the gaps between AFK events of a day, from
+  the AFK bucket alone, whatever task runs in them. The tagged time leaves it. `--` without the `afk`
+  source. Inactive overlaps Untracked for the gaps and Active/Tracked for the AFK time that has events.
 - **Billable**: the time tagged in the `--timeclock` file (see "Billable time" below).
 - **Active**: the not-AFK time of the machine (needs the `afk` source; `--` without it).
-- **Wall Clock**: check-out minus check-in. Tracked plus Untracked plus Billable always equals it.
+- **Wall Clock**: check-out minus check-in. Tracked plus Untracked plus Billable equals it, unless a
+  project filter hides some tagged time.
 Each task's Hours is its taskwarrior time, clipped to the period.
 
 The report uses the whole terminal width. A long project or task name is not cut: it continues on the
@@ -297,24 +302,30 @@ check-out from the system activity; the default `--source tasks` keeps the track
 Tasks are grouped by title. Hours clipped to each period, so an event crossing a boundary counts
 in both periods.
 
-With `--timeclock FILE` the timesheet also shows **Billable**: the time of the entries in the timeclock
-file that falls inside untracked time (see "Billable time" below). It is shown next to Untracked in
-each period and in the grand totals, and the tagged entries appear as task rows (account as project,
-description as task). Tracked time is not changed by it. `--timeclock` reads the AFK data by default
-(`--source tasks,afk`), so the period span is the machine's day.
+With `--timeclock FILE` the timesheet also shows **Billable** and the entries of the file take over the
+inactive time they cover (see "Billable time" below). A task that runs inside a tagged stretch loses
+that time: its row, Tracked and Inactive no longer count it, and it is counted once, as Billable. The
+tagged entries appear as task rows (account as project, description as task). `--timeclock` reads the
+AFK data by default (`--source tasks,afk`), so the period span is the machine's day.
+
+A project filter (`--project`, `exclude_projects`) hides the rows and the Billable time of the entries
+it excludes. It never changes the counters: an excluded tagged stretch still leaves Untracked and
+Tracked, so Tracked + Untracked + Billable can be less than Wall Clock under a filter.
 
 ### Billable time (`aw-tag-untracked`)
 
-Untracked time (stretches between AFK events of a day with no task) is not billable on its own. To
-bill part of it, for example a site visit, label it in a timeclock file in the hledger format:
+Inactive time (AFK periods and the gaps between AFK events of a day, from the AFK bucket only) is not
+billable on its own. To bill part of it, for example a site visit, label it in a timeclock file in the
+hledger format. Taskwarrior does not change what is offered: a task that runs in a gap is still gap time.
 
 ```bash
-.venv/bin/aw-tag-untracked :today --out day.timeclock                       # label the day's untracked time
+.venv/bin/aw-tag-untracked :today --out day.timeclock                       # label the day's inactive time
 .venv/bin/aw-tag-untracked :today --in day.timeclock --out day.timeclock    # edit again, same file
 .venv/bin/aw-report --format timesheet --timeclock day.timeclock :today     # Billable and the task rows
 ```
 
-The editor lists each untracked slot with its start, end and duration. Tab and Shift-Tab move between
+The editor lists each inactive interval (merged where an AFK period runs into a gap) with its start,
+end and duration. Tab and Shift-Tab move between
 the account and the description, Up and Down move between slots, Left, Right, Home, End, Backspace and
 Delete edit the text, Ctrl-S saves, Esc twice discards, and Ctrl-C aborts. The account becomes the
 project (colons become dots, so `Climb:Higuera` is `Climb.Higuera`) and the description becomes the task.
@@ -407,7 +418,7 @@ Run the command from the project venv, or from your shell after a pipx install:
 .venv/bin/aw-report --format timesheet :lastweek   # text timesheet: check-in/out, hours, tasks
 .venv/bin/aw-report --format timesheet --by-month 2026-10-01 2026-10-31
 .venv/bin/aw-report --source tasks :today          # read taskwarrior only (no AFK or windows)
-.venv/bin/aw-tag-untracked :today --out day.timeclock   # label the untracked time of the day
+.venv/bin/aw-tag-untracked :today --out day.timeclock   # label the inactive time of the day
 .venv/bin/aw-report --format timesheet --timeclock day.timeclock :today   # billable time
 ```
 

@@ -81,7 +81,7 @@ def test_up_and_down_move_between_slots_and_stop_at_the_ends():
     assert state.index == 1
     press(state, Key.DOWN, Key.DOWN)
     assert state.index == 2
-    assert state.message == "no more untracked slots that way"
+    assert state.message == "no more inactive slots that way"
     press(state, Key.UP)
     assert state.index == 1
 
@@ -102,7 +102,7 @@ def test_with_only_locked_slots_the_editor_says_so():
     rows[0].locked = True
     state = new_state(rows)
     press(state, Key.TAB)
-    assert state.message == "every untracked slot is locked"
+    assert state.message == "every inactive slot is locked"
 
 
 def test_an_all_locked_list_starts_on_the_first_row():
@@ -276,7 +276,7 @@ def test_run_editor_keeps_going_after_a_refused_save():
 
 def test_the_frame_has_header_bar_legend_rows_message_and_help():
     frame = render(new_state(rows_of((0, 1), (2, 3))), 24, 60)
-    assert frame.lines[0] == "Untracked time: 2 slots, 0 tagged"
+    assert frame.lines[0] == "Inactive time: 2 slots, 0 tagged"
     assert frame.lines[1].startswith("[") and frame.lines[1].endswith("]")
     assert frame.lines[2].startswith("# tagged")
     assert frame.lines[-1].startswith("Tab/Shift-Tab")
@@ -304,9 +304,9 @@ def test_the_bar_shows_untagged_slots_as_dots():
     assert "." in bar and "^" in bar
 
 
-def test_a_frame_with_no_untracked_time_says_so():
+def test_a_frame_with_no_inactive_time_says_so():
     frame = render(new_state([]), 24, 60)
-    assert any("no untracked time" in line for line in frame.lines)
+    assert any("no inactive time" in line for line in frame.lines)
     assert frame.lines[1] == "[" + " " * 58 + "]"
 
 

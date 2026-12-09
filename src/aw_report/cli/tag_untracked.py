@@ -1,13 +1,13 @@
-"""aw-tag-untracked: label the untracked time of a period with an account and a description.
+"""aw-tag-untracked: label the inactive time of a period with an account and a description.
 
 Usage:
     aw-tag-untracked [PERIOD] [--in FILE] [--out FILE]
 
-The untracked slots of PERIOD (AFK-uncovered time with no task) are shown in an interactive
-editor. Each one can get an account (the project) and a description (the task). The result is
-written as an hledger timeclock file: the entries that were already in --in, with the edited
-slots replaced or removed. Without --out the file goes to stdout. The editor needs a terminal,
-even when the output is redirected: it uses /dev/tty.
+The inactive time of PERIOD (AFK periods and the gaps between them, from the AFK bucket only)
+is shown in an interactive editor. Each one can get an account (the project) and a description
+(the task). The result is written as an hledger timeclock file: the entries that were already in
+--in, with the edited slots replaced or removed. Without --out the file goes to stdout. The
+editor needs a terminal, even when the output is redirected: it uses /dev/tty.
 
 Exit status: 0 saved (or nothing to tag), 1 error or discarded, 130 aborted with Ctrl-C.
 """
@@ -46,7 +46,7 @@ SessionFactory = Callable[[], AbstractContextManager[Screen]]
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aw-tag-untracked",
-        description="Tag the untracked time of a period with an account and a description.",
+        description="Tag the inactive time of a period with an account and a description.",
     )
     parser.add_argument(
         "period",
@@ -107,26 +107,30 @@ def _fetch_intervals(
     day_start_hour: int,
     tz: tzinfo,
 ) -> list[tuple[datetime, datetime]]:
-    """The untracked intervals of the period, from the AFK and taskwarrior buckets."""
+    """The inactive intervals of the period (AFK periods and gaps), from the AFK bucket alone.
+
+    Taskwarrior is not read: a task does not change what is inactive.
+    """
     from aw_report.core.aw_events import AFKEvent
-    from aw_report.core.events import fetch_events, get_events
+    from aw_report.core.events import fetch_events
     from aw_report.core.timeslot_builder import build_timeslot_timeline
     from aw_report.pipeline.processors import merge_overlapping_afk_periods
-    from aw_report.pipeline.untracked import untracked_intervals
+    from aw_report.pipeline.untracked import inactive_intervals
 
     afk = fetch_events(client, buckets.afk, start, end, event_cls=AFKEvent)
     afk = [event for event in afk if start <= event.timestamp < end]
     afk = merge_overlapping_afk_periods(afk)
-    tasks = get_events(client, buckets.tasks, start, end) or []
     slots = build_timeslot_timeline(
         afk_events=afk,
         window_events=[],
-        task_events=tasks,
+        task_events=[],
         day_start_hour=day_start_hour,
         tz=tz,
     )
     # The editor shows the rows' own clock times, so they are converted to the report zone here
-    return [(start.astimezone(tz), end.astimezone(tz)) for start, end in untracked_intervals(slots)]
+    return [
+        (begin.astimezone(tz), finish.astimezone(tz)) for begin, finish in inactive_intervals(slots)
+    ]
 
 
 def run(argv: list[str] | None, session_factory: SessionFactory) -> int:
@@ -154,7 +158,7 @@ def run(argv: list[str] | None, session_factory: SessionFactory) -> int:
     )
     intervals = _fetch_intervals(client, buckets, start, end, settings.day_start_hour, tz)
     if not intervals:
-        print(f"No untracked time in {period}: nothing to tag.", file=sys.stderr)
+        print(f"No inactive time in {period}: nothing to tag.", file=sys.stderr)
         return 0
 
     rows = build_rows(intervals, existing)

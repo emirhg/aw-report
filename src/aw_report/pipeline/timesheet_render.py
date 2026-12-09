@@ -10,8 +10,8 @@ CLAUDE.md section 13.
 """
 
 import math
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, tzinfo
 from itertools import accumulate
 from typing import Literal
@@ -38,11 +38,14 @@ UNITS = {"day": "days", "week": "weeks", "month": "months", "year": "years"}
 DAY_MARKER = "\U0001f4c5"  # calendar emoji, as in the shell tool's output
 
 
+Keep = Callable[[str, str], bool]  # (project, task) -> shown in the rows and Billable
+
+
 @dataclass
 class _Group:
     project: str | None
     seconds: float = 0.0
-    count: int = 0
+    keys: set[object] = field(default_factory=set)  # distinct tasks (or entries) in the group
 
 
 @dataclass(frozen=True)
@@ -55,13 +58,24 @@ class TimesheetTask:
 
 @dataclass(frozen=True)
 class MachineSlot:
-    """One timeslot as the timesheet sees it: its span, active time, task and AFK state."""
+    """One piece of a timeslot as the timesheet sees it: its span, active time, AFK state and task.
+
+    ``inactive``: the AFK bucket says the machine was away (AFK time or an untracked gap).
+    ``project``, ``title`` and ``task_key`` name the task the piece belongs to; ``task_key``
+    identifies it (None: no task). A ``tagged`` piece is inactive time labelled by the timeclock
+    file: it has no events, and its names are the entry's.
+    """
 
     start: datetime
     end: datetime
-    active_seconds: float  # the slot's not-AFK time (zero without the afk source)
-    has_events: bool  # the slot carries at least one event of a selected source
-    has_afk_state: bool  # the afk source covers this slot
+    active_seconds: float  # the piece's not-AFK time (zero without the afk source)
+    has_events: bool  # the piece carries at least one event of a selected source
+    has_afk_state: bool  # the afk source covers this piece
+    inactive: bool = False
+    project: str | None = None
+    title: str | None = None
+    task_key: object = None
+    tagged: bool = False
 
 
 @dataclass(frozen=True)
@@ -74,7 +88,8 @@ class TimesheetPeriod:
     untracked_seconds: float
     wall_seconds: float
     tasks: tuple[TimesheetTask, ...]
-    billable_seconds: float | None = None  # None without --timeclock; tagged untracked time else
+    inactive_seconds: float | None = None  # AFK and gap time, untagged; None without afk
+    billable_seconds: float | None = None  # None without --timeclock; tagged time that is shown
 
 
 def clock(seconds: float, precision: Precision = "minutes") -> str:
@@ -129,55 +144,51 @@ def _label(key: date, mode: Mode) -> str:
     return f"{first} - {last.strftime('%A, %b %d, %Y')}"
 
 
-def _clipped_seconds(events: list[Event], lo: datetime, hi: datetime) -> float:
-    """The time of the events inside [lo, hi), each clipped to it."""
-    total = 0.0
-    for event in events:
-        begin = max(event.timestamp, lo)
-        finish = min(event.timestamp + event.duration, hi)
-        if finish > begin:
-            total += (finish - begin).total_seconds()
-    return total
+def _shown(keep: Keep | None, piece: MachineSlot) -> bool:
+    return keep is None or keep(piece.project or NO_PROJECT, piece.title or NO_TASK)
 
 
 def _summarise(
-    ordered: list[Event],
     machine: list[MachineSlot],
     lo: datetime,
     hi: datetime,
     key: date,
     mode: Mode,
-    billable: list[Event] | None = None,
+    keep: Keep | None,
+    with_billable: bool,
 ) -> TimesheetPeriod | None:
-    """One period's summary; None when no machine span or task event remains in [lo, hi).
+    """One period's summary from the machine pieces clipped to [lo, hi); None when none remain.
 
-    ``billable`` are the tagged untracked events (None without --timeclock).
+    Tracked is the time of the pieces with events, tagged time left out. Inactive is the untagged
+    AFK and gap time. Untracked is what is left of the wall clock after Tracked and all the tagged
+    time. The task rows and Billable show only the pieces that ``keep`` accepts; the counters
+    never change with the filter.
     """
-    active = tracked = 0.0
-    clipped: list[tuple[datetime, datetime]] = []
+    active = tracked = inactive = tagged = kept = 0.0
     known = False
-    for span in machine:
-        begin, finish = max(span.start, lo), min(span.end, hi)
+    clipped: list[tuple[datetime, datetime]] = []
+    groups: dict[str | None, _Group] = {}
+    for piece in machine:
+        begin, finish = max(piece.start, lo), min(piece.end, hi)
         if finish <= begin:
             continue
         clipped.append((begin, finish))
-        share = (finish - begin).total_seconds() / (span.end - span.start).total_seconds()
-        known = known or span.has_afk_state
-        active += span.active_seconds * share
-        if span.has_events:
-            tracked += (finish - begin).total_seconds()
-
-    groups: dict[str | None, _Group] = {}
-    for event in ordered:
-        begin = max(event.timestamp, lo)
-        finish = min(event.timestamp + event.duration, hi)
-        if finish <= begin:
-            continue
         seconds = (finish - begin).total_seconds()
-        title = event.data.get("title")
-        group = groups.setdefault(title, _Group(project=event.data.get("project")))
-        group.seconds += seconds
-        group.count += 1
+        known = known or piece.has_afk_state
+        active += piece.active_seconds * seconds / (piece.end - piece.start).total_seconds()
+        if piece.tagged:
+            tagged += seconds
+            if _shown(keep, piece):
+                kept += seconds
+        else:
+            if piece.has_events:
+                tracked += seconds
+            if piece.inactive:
+                inactive += seconds
+        if piece.task_key is not None and _shown(keep, piece):
+            group = groups.setdefault(piece.title, _Group(project=piece.project))
+            group.seconds += seconds
+            group.keys.add(piece.task_key)
 
     if not clipped:
         return None
@@ -189,13 +200,11 @@ def _summarise(
                 project=_text(group.project, NO_PROJECT),
                 title=_text(title, NO_TASK),
                 seconds=group.seconds,
-                count=group.count,
+                count=len(group.keys),
             )
         )
     check_in = min(begin for begin, _ in clipped)
     check_out = max(end for _, end in clipped)
-    # Tagged time lies inside the empty time, so it leaves Untracked: no time is counted twice
-    billable_seconds = None if billable is None else _clipped_seconds(billable, lo, hi)
     wall = (check_out - check_in).total_seconds()
     return TimesheetPeriod(
         label=_label(key, mode),
@@ -203,10 +212,11 @@ def _summarise(
         check_out=check_out,
         active_seconds=active if known else None,
         tracked_seconds=tracked,
-        untracked_seconds=max(wall - tracked - (billable_seconds or 0.0), 0.0),
+        inactive_seconds=inactive if known else None,
+        untracked_seconds=max(wall - tracked - tagged, 0.0),
         wall_seconds=wall,
         tasks=tuple(tasks),
-        billable_seconds=billable_seconds,
+        billable_seconds=kept if with_billable else None,
     )
 
 
@@ -215,21 +225,28 @@ def _text(value: object, fallback: str) -> str:
 
 
 def machine_slots_from_timeslots(slots: Iterable[ReportTimelineSlot]) -> list[MachineSlot]:
-    """Timeslots as machine slots (see MachineSlot)."""
-    return [
-        MachineSlot(
-            start=slot.start,
-            end=slot.end,
-            active_seconds=slot.breakdown.active.total_seconds(),
-            has_events=bool(slot.events),
-            has_afk_state=slot.afk_state is not None,
+    """Timeslots as machine pieces: the AFK state, and the primary task with its identity."""
+    pieces = []
+    for slot in slots:
+        task = slot.task_event
+        pieces.append(
+            MachineSlot(
+                start=slot.start,
+                end=slot.end,
+                active_seconds=slot.breakdown.active.total_seconds(),
+                has_events=bool(slot.events),
+                has_afk_state=slot.afk_state is not None,
+                inactive=slot.afk_state in ("afk", "untracked"),
+                project=None if task is None else _text(task.data.get("project"), NO_PROJECT),
+                title=None if task is None else _text(task.data.get("title"), NO_TASK),
+                task_key=None if task is None else (task.uuid or id(task)),
+            )
         )
-        for slot in slots
-    ]
+    return pieces
 
 
 def machine_slots_from_events(events: Iterable[Event]) -> list[MachineSlot]:
-    """Task events as machine slots: the tasks-only view (no AFK state, every span has events)."""
+    """Task events as machine pieces: the tasks-only view (no AFK state, every piece has events)."""
     return [
         MachineSlot(
             start=event.timestamp,
@@ -237,6 +254,9 @@ def machine_slots_from_events(events: Iterable[Event]) -> list[MachineSlot]:
             active_seconds=0.0,
             has_events=True,
             has_afk_state=False,
+            project=_text(event.data.get("project"), NO_PROJECT),
+            title=_text(event.data.get("title"), NO_TASK),
+            task_key=id(event),
         )
         for event in events
     ]
@@ -250,22 +270,21 @@ def build_timesheet(
     day_start_hour: int,
     tz: tzinfo,
     machine: Iterable[MachineSlot] | None = None,
-    billable_events: Iterable[Event] | None = None,
+    keep: Keep | None = None,
+    with_billable: bool = False,
 ) -> list[TimesheetPeriod]:
     """Summaries of every period between ``start`` and ``end``, empty periods omitted.
 
-    ``machine`` are the timeslots of the selected sources (see MachineSlot). When omitted, the
-    task events stand in for them: the tasks-only report. ``billable_events`` are the tagged
-    untracked events; when given, every period reports its billable time.
+    ``machine`` are the timeslot pieces (see machine_slots_from_timeslots and apply_timeclock).
+    When omitted, the task events stand in for them: the tasks-only report. ``keep`` filters the
+    rows and Billable by (project, task); ``with_billable`` shows the Billable counter.
     """
-    ordered = sorted(events, key=lambda e: e.timestamp)
-    spans = list(machine) if machine is not None else machine_slots_from_events(ordered)
-    billable = None if billable_events is None else list(billable_events)
+    spans = list(machine) if machine is not None else machine_slots_from_events(events)
     periods = []
     for key in bucket_starts(start.astimezone(tz), end.astimezone(tz), mode, day_start_hour):
         lo = day_boundary(key, day_start_hour, tz)
         hi = day_boundary(next_bucket_start(key, mode), day_start_hour, tz)
-        period = _summarise(ordered, spans, lo, hi, key, mode, billable)
+        period = _summarise(spans, lo, hi, key, mode, keep, with_billable)
         if period is not None:
             periods.append(period)
     return periods
@@ -390,7 +409,10 @@ def _period_lines(
         f"Tracked: {clock(period.tracked_seconds, precision)}",
         f"Active: {_amount(period.active_seconds, precision)}",
     ]
-    third = [f"Untracked: {clock(period.untracked_seconds, precision)}"]
+    third = [
+        f"Untracked: {clock(period.untracked_seconds, precision)}",
+        f"Inactive: {_amount(period.inactive_seconds, precision)}",
+    ]
     if period.billable_seconds is not None:
         third.append(f"Billable: {clock(period.billable_seconds, precision)}")
     return _aligned([first, second, third], width)
@@ -409,18 +431,19 @@ def _total_parts(periods: list[TimesheetPeriod], precision: Precision) -> list[s
         return sum(v for v in values if v is not None)
 
     active = total([p.active_seconds for p in periods])
+    inactive = total([p.inactive_seconds for p in periods])
     tracked = sum(p.tracked_seconds for p in periods)
     untracked = sum(p.untracked_seconds for p in periods)
     wall = sum(p.wall_seconds for p in periods)
     parts = [
         f"Tracked: {clock(tracked, precision)}",
         f"Untracked: {clock(untracked, precision)}",
-        f"Active: {_amount(active, precision)}",
-        f"Wall Clock: {clock(wall, precision)}",
+        f"Inactive: {_amount(inactive, precision)}",
     ]
     if any(p.billable_seconds is not None for p in periods):
         billable = sum(p.billable_seconds or 0.0 for p in periods)
-        parts.insert(2, f"Billable: {clock(billable, precision)}")
+        parts.append(f"Billable: {clock(billable, precision)}")
+    parts += [f"Active: {_amount(active, precision)}", f"Wall Clock: {clock(wall, precision)}"]
     return parts
 
 
@@ -499,11 +522,12 @@ def print_timesheet_report(
     machine: Iterable[MachineSlot] | None = None,
     columns: int | None = None,
     precision: Precision = "minutes",
-    billable_events: Iterable[Event] | None = None,
+    keep: Keep | None = None,
+    with_billable: bool = False,
 ) -> None:
     """Print the report for a terminal of ``columns`` (None: not a terminal, 78 wide)."""
     periods = build_timesheet(
-        events, mode, start, end, day_start_hour, tz, machine, billable_events
+        events, mode, start, end, day_start_hour, tz, machine, keep, with_billable
     )
     for line in format_timesheet(periods, mode, tz, layout(columns), precision):
         print(line)

@@ -4,6 +4,7 @@ The fake ActivityWatch has an untracked gap 10:00-13:00 (UTC) on DAY, and the ti
 it. The timesheet shows that time as Billable and as a task row.
 """
 
+import re
 from datetime import UTC, datetime
 
 from tests.characterization.test_cli_golden import (  # noqa: F401  (autouse fixture re-exported)
@@ -19,8 +20,8 @@ TASKS = f"aw-watcher-taskwarrior_{HOST}"
 TAGGED = "i 2026-08-30 10:00:00  Climb:Higuera  Site visit\no 2026-08-30 13:00:00\n"
 
 
-def _utc(hour: int) -> datetime:
-    return datetime(2026, 8, 30, hour, tzinfo=UTC)
+def _utc(hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 8, 30, hour, minute, tzinfo=UTC)
 
 
 def gap_client():
@@ -50,10 +51,9 @@ def test_the_tagged_gap_is_billable_for_the_day_and_in_the_totals(monkeypatch, c
         gap_client(),
     )
     assert code == 0
-    # the tagged time leaves Untracked: it is counted once, as Billable
-    assert "Untracked: 00:00 | Billable:  03:00" in out  # the period line, aligned
-    assert "Untracked: 00:00" in out and "Billable: 03:00" in out  # the grand totals
-    assert "Tracked: 02:00 | Untracked: 00:00 | Billable: 03:00" in out
+    # the tagged time is counted once: as Billable, not as Untracked
+    assert re.search(r"Untracked: 00:00 \| Inactive: +00:00 \| Billable: +03:00", out)
+    assert "Tracked: 02:00 | Untracked: 00:00 | Inactive: 00:00 | Billable: 03:00" in out
     assert "Site visit" in out and "Climb.Higuera" in out
 
 
@@ -132,3 +132,63 @@ def test_a_missing_timeclock_file_is_an_error(monkeypatch, capsys, tmp_path):
     )
     assert code == 1
     assert "cannot read" in err
+
+
+def override_client():
+    """AFK: active 09-10, AFK 10-11, active 11-12, gap 12-13, active 13-14.
+
+    A task runs 10:30-11:30.
+    """
+    return FakeActivityWatchClient(
+        {
+            AFK: [
+                make_event(_utc(9), 60, {"status": "not-afk"}),
+                make_event(_utc(10), 60, {"status": "afk"}),
+                make_event(_utc(11), 60, {"status": "not-afk"}),
+                make_event(_utc(13), 60, {"status": "not-afk"}),
+            ],
+            TASKS: [
+                make_event(
+                    _utc(10, 30),
+                    60,
+                    {"project": "Office", "task": "Review", "title": "Office > Review"},
+                )
+            ],
+        }
+    )
+
+
+OVERRIDE = "i 2026-08-30 10:00:00  Climb:Higuera  Visit\no 2026-08-30 11:00:00\n"
+
+
+def test_the_file_takes_over_the_task_time_it_covers(monkeypatch, capsys, tmp_path):
+    path = write(tmp_path, "override.timeclock", OVERRIDE)
+    out, code, _err = run_cli(
+        monkeypatch, capsys, ["--format", "timesheet", "--timeclock", path, DAY], override_client()
+    )
+    assert code == 0
+    # the 30 minutes of Review inside the tagged 10:00-11:00 are no longer Review's
+    assert re.search(r"Review\s+\|\s+00:30\s+\|\s+1", out)
+    assert "Visit" in out and "01:00" in out
+    # Tracked + Untracked + Billable = Wall Clock: 3 + 1 + 1 = 5
+    assert "Tracked: 03:00 | Untracked: 01:00 | Inactive: 01:00 | Billable: 01:00" in out
+    assert "Wall Clock: 05:00" in out
+
+
+def test_the_project_filter_hides_rows_and_billable_but_not_the_override(
+    monkeypatch, capsys, tmp_path
+):
+    path = write(tmp_path, "override.timeclock", OVERRIDE)
+    out, code, _err = run_cli(
+        monkeypatch,
+        capsys,
+        ["--format", "timesheet", "--timeclock", path, "--project", "Office", DAY],
+        override_client(),
+    )
+    assert code == 0
+    assert "Visit" not in out
+    assert "Review" in out
+    assert "Billable: 00:00" in out
+    # the tagged time still leaves Untracked and Tracked: the filter only hides rows
+    assert "Untracked: 01:00" in out
+    assert "Tracked: 03:00" in out

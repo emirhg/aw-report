@@ -3,7 +3,7 @@
 Nothing here touches a terminal. ``run_editor`` reads keys from a Screen object, so tests pass a
 fake screen with scripted keys (see tests/unit/timeclock/test_editor.py).
 
-Keys: Tab / Enter next field, Shift-Tab previous field, Up / Down other untracked slot, Left /
+Keys: Tab / Enter next field, Shift-Tab previous field, Up / Down other inactive slot, Left /
 Right / Home / End move the cursor, Backspace / Delete edit, Ctrl-S save, Esc twice discard,
 Ctrl-C abort. Locked rows are skipped by navigation and cannot be edited.
 """
@@ -86,7 +86,7 @@ def _move_field(state: EditorState, step: int) -> None:
     """Step through the editable fields, account then description, across the rows."""
     order = [(i, f) for i in editable_indexes(state.rows) for f in (ACCOUNT, DESCRIPTION)]
     if not order:
-        state.message = "every untracked slot is locked"
+        state.message = "every inactive slot is locked"
         return
     position = order.index((state.index, state.field)) if (state.index, state.field) in order else 0
     _set_position(state, *order[(position + step) % len(order)])
@@ -97,7 +97,7 @@ def _move_row(state: EditorState, step: int) -> None:
     editable = editable_indexes(state.rows)
     later = [i for i in editable if (i > state.index if step > 0 else i < state.index)]
     if not later:
-        state.message = "no more untracked slots that way"
+        state.message = "no more inactive slots that way"
         return
     target = min(later) if step > 0 else max(later)
     _set_position(state, target, state.field)
@@ -274,7 +274,7 @@ def render(state: EditorState, height: int, width: int) -> Frame:
     area = max(1, height - 6)  # header (3), a blank line and the footer (2) take the rest
     tagged = sum(1 for row in state.rows if row.entry() is not None)
     header = [
-        _fit(f"Untracked time: {len(state.rows)} slots, {tagged} tagged", width),
+        _fit(f"Inactive time: {len(state.rows)} slots, {tagged} tagged", width),
         _fit(_bar(state, width), width),
         _fit(LEGEND, width),
     ]
@@ -292,7 +292,7 @@ def render(state: EditorState, height: int, width: int) -> Frame:
             cursor_column = min(offset, width - 1)
         body.extend(lines)
     if not state.rows:
-        body = ["(no untracked time in this period)"]
+        body = ["(no inactive time in this period)"]
     top = min(max(0, current_line - area // 2), max(0, len(body) - area))
     visible = body[top : top + area]
     visible += [""] * (area - len(visible))

@@ -81,10 +81,10 @@ Layers depend only downward: `cli` -> `pipeline` -> `core` -> `utils`. Keep it t
 | metrics | `pipeline/models.py` | `TimeslotDuration`, `PeriodMetrics`, `ReportTotals`, `ReportContext` |
 | render | `pipeline/timeline_render.py` | timeline view (`print_timeline_report`) |
 | render | `pipeline/report_render.py` | hierarchical view (`print_report`, summary and totals printers) |
-| render | `pipeline/timesheet_render.py` | text timesheet (`--format timesheet`; uses the whole terminal width; long names wrap onto indented lines; `--seconds` for HH:MM:SS, `--nanoseconds` for nine digits): per-period task rows from raw taskwarrior events clipped to each period; check-in/out and wall clock from the machine spans (timeslots of the selected sources, default tasks); Active (not-AFK), Tracked (time of the slots that carry events) and Untracked (empty time with no event, minus the Billable time of `--timeclock`, so Tracked + Untracked + Billable = wall clock) from the slots; layout as `samples/timesheet_report.py` |
+| render | `pipeline/timesheet_render.py` | text timesheet (`--format timesheet`; uses the whole terminal width; long names wrap onto indented lines; `--seconds` for HH:MM:SS, `--nanoseconds` for nine digits): per-period task rows from raw taskwarrior events clipped to each period; check-in/out and wall clock from the machine spans (timeslots of the selected sources, default tasks); Active (not-AFK), Tracked (time of the pieces that carry events, tagged time left out), Inactive (AFK and gap time, untagged; `--` without afk) and Untracked (empty time with no event, minus the tagged time, so Tracked + Untracked + Billable = wall clock) from the machine pieces; task rows from the slots' primary task, so overlapping tasks count once and Count is the number of distinct tasks; layout as `samples/timesheet_report.py` |
 | timeclock (standalone) | `timeclock/` | hledger timeclock entries for untracked time: `model.py` (Entry, Row), `parser.py`, `writer.py`, `tagging.py` (rows, merge), `editor.py` (pure state and frame, `run_editor(rows, screen)`), `keys.py`, `screen.py` (`CursesScreen`, `curses_session`: the only terminal code). Imports only the standard library (test: `tests/unit/timeclock/test_isolation.py`); see `docs/TIMECLOCK_TAGGING.md` |
-| pipeline | `pipeline/untracked.py` | report side of the timeclock: `untracked_intervals(slots)`, `tagged_events(entries, intervals)` (entries clipped to untracked time, as timesheet events) |
-| cli | `cli/tag_untracked.py` | `aw-tag-untracked`: reads the period's untracked slots, runs the editor, writes the timeclock file (`--in` merged, `--out` or stdout); `session_factory` is the test seam for the terminal |
+| pipeline | `pipeline/untracked.py` | report side of the timeclock: `inactive_intervals(slots)` (AFK and gap slots, no task involved), `apply_timeclock(machine, entries)` (inactive pieces cut at the entries; time inside an entry becomes a tagged piece that leaves the task rows and Tracked) |
+| cli | `cli/tag_untracked.py` | `aw-tag-untracked`: reads the AFK bucket only (inactive intervals), runs the editor, writes the timeclock file (`--in` merged, `--out` or stdout); `session_factory` is the test seam for the terminal |
 | render | `pipeline/presenters.py` | thin wrappers around the two renderers (candidate for removal) |
 | utils | `utils/formatting.py` | durations, titles, column layout, `to_local_time` |
 | utils | `utils/profiling.py` | `TW_REPORT_PROFILE` stage timing (opt-in) |
@@ -131,9 +131,12 @@ Time metrics (domain definitions, keep them consistent in code and output):
 - **Online time**: AFK bucket total, AFK plus not-AFK.
 - **Active time**: not-AFK time only (online minus AFK).
 - **Offline time**: work done while the machine was off, for offline-tagged tasks only.
-- **Billable time** (timesheet with `--timeclock`): the tagged untracked time, from the timeclock
-  file, clipped to the untracked slots. Tracked tasks are not billable; `+OFFLINE` billability is
-  deferred (`docs/TIMECLOCK_TAGGING.md`).
+- **Inactive time** (timesheet): the AFK periods plus the gaps between AFK events, from the AFK
+  bucket alone, whatever task runs in them. Untagged; `--` without the afk source.
+- **Billable time** (timesheet with `--timeclock`): the time of the timeclock entries inside inactive
+  time. The entries take over the task time they cover, so it is counted once. A project filter
+  hides Billable and the rows, never the counters. Tracked tasks are not billable; `+OFFLINE`
+  billability is deferred (`docs/TIMECLOCK_TAGGING.md`).
 - `Total day = online + offline`.
 
 ## 7. Configuration
@@ -409,7 +412,9 @@ are not yet deprecated.
 
 ### 13.7 Timeclock tagging of untracked time: implemented (uncommitted)
 
-`aw-tag-untracked` labels the untracked slots of a period with an account and a description, in an
-hledger timeclock file. `aw-report --format timesheet --timeclock FILE` reports the tagged time as
-Billable. Design, decisions and deferred items: `docs/TIMECLOCK_TAGGING.md`. Deferred: billable time
-for `+OFFLINE` tracked tasks, and editing slot boundaries.
+`aw-tag-untracked` labels the inactive intervals (AFK periods and gaps, AFK bucket only) of a period
+with an account and a description, in an hledger timeclock file. `aw-report --format timesheet
+--timeclock FILE` applies the entries to the inactive time: the tagged time is Billable, it leaves
+the task rows and Tracked, and Inactive and Untracked do not count it again. Design, decisions and
+deferred items: `docs/TIMECLOCK_TAGGING.md`. Deferred: billable time for `+OFFLINE` tracked tasks,
+and editing slot boundaries.
