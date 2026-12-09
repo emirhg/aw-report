@@ -456,12 +456,10 @@ class TestMachinePieces:
         fields = {"active_seconds": 0.0, "has_events": True, "has_afk_state": True, **kwargs}
         return MachineSlot(start=self._at(start), end=self._at(end), **fields)
 
-    def _period(self, pieces, keep=None, with_billable=False):
+    def _period(self, pieces, keep=None):
         from aw_report.pipeline.timesheet_render import build_timesheet
 
-        [period] = build_timesheet(
-            [], "day", self.DAY_START, self.DAY_END, 0, UTC, pieces, keep, with_billable
-        )
+        [period] = build_timesheet([], "day", self.DAY_START, self.DAY_END, 0, UTC, pieces, keep)
         return period
 
     def test_a_task_is_counted_once_however_many_pieces_it_has(self):
@@ -500,7 +498,7 @@ class TestMachinePieces:
         assert period.inactive_seconds is None
         assert period.active_seconds is None
 
-    def test_a_tagged_piece_leaves_tracked_and_untracked_and_is_billable(self):
+    def test_a_shown_tagged_piece_is_tracked_and_leaves_inactive(self):
         period = self._period(
             [
                 self._piece(
@@ -515,16 +513,15 @@ class TestMachinePieces:
                 ),
                 self._piece(1, 2, has_events=True, project="Office", title="Review", task_key="r"),
                 self._piece(2, 3, has_events=False, inactive=True),
-            ],
-            with_billable=True,
+            ]
         )
-        assert period.billable_seconds == 3600.0
-        assert period.tracked_seconds == 3600.0
-        assert period.untracked_seconds == 3600.0  # the gap; the tagged hour is not empty
+        assert period.tracked_seconds == 2 * 3600.0  # the tagged hour and the Review hour
+        assert period.inactive_seconds == 3600.0  # the gap only
+        assert period.untracked_seconds == 3600.0  # the gap: empty time
         assert period.wall_seconds == 3 * 3600.0
         assert [t.title for t in period.tasks] == ["Review", "Visit"]
 
-    def test_the_filter_hides_rows_and_billable_but_not_the_counters(self):
+    def test_a_filtered_out_tagged_piece_falls_back_to_inactive_and_untracked(self):
         pieces = [
             self._piece(
                 0,
@@ -538,17 +535,31 @@ class TestMachinePieces:
             ),
             self._piece(1, 2, has_events=True, project="Office", title="Review", task_key="r"),
         ]
-        period = self._period(
-            pieces, keep=lambda project, task: project == "Office", with_billable=True
-        )
+        period = self._period(pieces, keep=lambda project, task: project == "Office")
         assert [t.title for t in period.tasks] == ["Review"]
-        assert period.billable_seconds == 0.0
         assert period.tracked_seconds == 3600.0
-        assert period.untracked_seconds == 0.0  # the tagged hour still leaves the empty time
+        assert period.inactive_seconds == 3600.0  # the excluded tagged hour
+        assert period.untracked_seconds == 3600.0  # ...and it is empty time now
+        assert period.tracked_seconds + period.untracked_seconds == period.wall_seconds
 
-    def test_without_timeclock_there_is_no_billable_counter(self):
-        period = self._period([self._piece(0, 1, project="Climb", title="Visit", task_key="a")])
-        assert period.billable_seconds is None
+    def test_a_filtered_out_task_leaves_tracked_but_its_afk_time_stays_inactive(self):
+        pieces = [
+            self._piece(0, 1, has_events=True, project="Climb", title="Visit", task_key="a"),
+            self._piece(
+                1, 2, has_events=True, inactive=True, project="Climb", title="Visit", task_key="a"
+            ),
+            self._piece(2, 3, has_events=True, project="Office", title="Review", task_key="r"),
+        ]
+        period = self._period(pieces, keep=lambda project, task: project == "Office")
+        assert period.tracked_seconds == 3600.0  # only Review
+        assert period.inactive_seconds == 3600.0  # the AFK hour of the excluded task
+        assert [t.title for t in period.tasks] == ["Review"]
+
+    def test_afk_only_time_stays_tracked_under_a_filter(self):
+        pieces = [self._piece(0, 1, has_events=True)]  # AFK events, no task
+        period = self._period(pieces, keep=lambda project, task: False)
+        assert period.tracked_seconds == 3600.0
+        assert period.untracked_seconds == 0.0  # the whole wall clock is tracked
 
     def test_the_fallback_from_task_events_counts_each_event(self):
         from aw_report.core.event import Event

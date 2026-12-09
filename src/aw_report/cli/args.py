@@ -234,8 +234,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="FILE",
         help=(
             "With --format timesheet: an hledger timeclock file written by aw-tag-untracked. "
-            "Its entries on untracked time are shown as Billable and as task rows "
-            "(account = project, description = task)."
+            "Its entries take over the inactive time they cover, and are shown as task rows "
+            "(account = project, description = task); a project filter can hide them."
         ),
     )
     parser.add_argument(

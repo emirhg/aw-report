@@ -1,11 +1,11 @@
 # Timeclock tagging of untracked time
 
-Status: implemented (uncommitted). User-facing usage is in README.md, "Billable time". This file
+Status: implemented. User-facing usage is in README.md, "Tagging inactive time". This file
 records the design and the decisions behind it.
 
 ## Goal
 
-Untracked time (AFK-uncovered stretches of a day with no task) is shown, never billable. Label part
+Inactive time (AFK periods and the gaps between AFK events of a day) is not tracked on its own. Label part
 of it with an account and a description (a site visit, work away from the machine) so that it can
 be billed. Two tools:
 
@@ -26,12 +26,18 @@ be billed. Two tools:
 - **The file takes over**: inside an entry the time is tagged. It leaves the task rows and Tracked,
   and it is not counted again as Inactive or Untracked. A task running inside a tagged stretch loses
   that time. Time outside every entry keeps its own data. Entries outside inactive time are ignored.
-- **Billable** = the tagged time. Tracked time, including `+OFFLINE` tasks, is not billable
-  (offline billability is deferred).
+- **Tracked** = the tagged time, plus the time of the shown task and AFK pieces with events. A
+  shown tagged stretch is tracked work: it leaves Inactive and the task rows, so no time is counted
+  twice. Tracked time, including `+OFFLINE` tasks, is not billed (offline billability is deferred).
+- **Inactive** (timesheet) = the untagged AFK and gap time. A tagged stretch whose project is
+  excluded by the filter falls back to Inactive. Inactive and Untracked both include the gaps;
+  Untracked is the empty time, Inactive is the machine being away.
+- **Untracked** = wall clock minus Tracked, so Tracked + Untracked = Wall Clock.
+- **Filters**: `--project` and the config's `exclude_projects` apply to all tracked time. They decide
+  which tasks and tagged entries count in Tracked and show as rows; an excluded tagged stretch falls
+  back to Inactive and Untracked.
 - **Inactive** (timesheet) = the untagged AFK and gap time. Inactive and Untracked both include the
   gaps; Untracked is the empty time, Inactive is the machine being away.
-- **Filters**: `--project` and the config's `exclude_projects` hide rows and Billable of the excluded
-  entries. They never change Tracked, Untracked or Inactive.
 - **Project names**: colons in the account become dots (`Climb:Higuera` -> `Climb.Higuera`).
 - **Output**: `--in` keeps every entry of the file that is not replaced. A row is replaced when an
   entry has exactly its span. Clearing a row's account removes its entry. The output is sorted by
@@ -48,10 +54,10 @@ be billed. Two tools:
   restores them. Without a terminal the tool exits 1 with a message.
 - **Timesheet**: with `--timeclock` the default sources are `tasks,afk` (the inactive time needs the
   AFK data), so the period span is the machine's day. An explicit `--source` without `afk` is an
-  error. The third line of each period is Untracked, Inactive and Billable. Task rows come from the
+  error. The third line of each period is Untracked and Inactive. Task rows come from the
   machine pieces: the primary task of each slot, so overlapping tasks count once, and Count is the
   number of distinct tasks. Untracked is the empty time minus the tagged time, so each stretch of
-  time is counted once: Tracked + Untracked + Billable = Wall Clock (without a filter).
+  time is counted once: Tracked + Untracked = Wall Clock.
 
 ## Module layout
 
@@ -75,15 +81,15 @@ be billed. Two tools:
 
 - Unit: `tests/unit/timeclock/` (parser, writer, tagging, editor with scripted keys, keys, screen
   with a fake curses module and a real pseudo-terminal), `tests/unit/test_untracked.py`,
-  `tests/unit/test_timesheet_render.py::TestBillableTime`.
+  `tests/unit/test_timesheet_render.py::TestMachinePieces`.
 - Characterization: `tests/characterization/test_cli_tag_untracked.py` (stdout and file output,
   merging, removal, errors, timezone, the default terminal seam) and
-  `tests/characterization/test_cli_timesheet_timeclock.py` (Billable in the report, the override
+  `tests/characterization/test_cli_timesheet_timeclock.py` (tagged time in the report, the override
   of task time, filters, errors).
 
 ## Deferred
 
-- Billable time for `+OFFLINE` tracked tasks (needs the offline rule for task time).
+- Billing for `+OFFLINE` tracked tasks (needs the offline rule for task time).
 - Editing slot boundaries (the boundaries come from the AFK gaps and are read-only).
 - Windows: `curses` is not in the standard library there.
 - Time before the first and after the last AFK event of a day is not untracked, so it cannot be

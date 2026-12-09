@@ -1,7 +1,8 @@
 """Characterization tests for `aw-report --format timesheet --timeclock FILE`.
 
 The fake ActivityWatch has an untracked gap 10:00-13:00 (UTC) on DAY, and the timeclock file tags
-it. The timesheet shows that time as Billable and as a task row.
+it. A tagged stretch is tracked time (Tracked) and a task row, unless the project filter excludes
+it; then it falls back to Inactive and Untracked.
 """
 
 import re
@@ -42,18 +43,18 @@ def write(tmp_path, name, text):
     return str(path)
 
 
-def test_the_tagged_gap_is_billable_for_the_day_and_in_the_totals(monkeypatch, capsys, tmp_path):
+def test_the_tagged_gap_is_tracked_for_the_day_and_in_the_totals(monkeypatch, capsys, tmp_path):
     path = write(tmp_path, "tag.timeclock", TAGGED)
-    out, code, err = run_cli(
+    out, code, _err = run_cli(
         monkeypatch,
         capsys,
         ["--format", "timesheet", "--timeclock", path, DAY],
         gap_client(),
     )
     assert code == 0
-    # the tagged time is counted once: as Billable, not as Untracked
-    assert re.search(r"Untracked: 00:00 \| Inactive: +00:00 \| Billable: +03:00", out)
-    assert "Tracked: 02:00 | Untracked: 00:00 | Inactive: 00:00 | Billable: 03:00" in out
+    # the tagged hour is tracked time: 2 h active + 3 h tagged, nothing untracked or inactive
+    assert "Tracked: 05:00 | Untracked: 00:00 | Inactive: 00:00" in out
+    assert "Billable" not in out
     assert "Site visit" in out and "Climb.Higuera" in out
 
 
@@ -64,24 +65,32 @@ def test_the_default_sources_include_afk_when_a_timeclock_is_given(monkeypatch, 
     assert {call["bucket_id"] for call in client.calls} == {AFK, TASKS}
 
 
-def test_without_a_timeclock_there_is_no_billable_line(monkeypatch, capsys):
-    out, code, _err = run_cli(monkeypatch, capsys, ["--format", "timesheet", DAY], gap_client())
+def test_without_a_timeclock_the_gap_is_untracked_and_inactive(monkeypatch, capsys):
+    out, code, _err = run_cli(
+        monkeypatch,
+        capsys,
+        ["--format", "timesheet", "--source", "tasks,afk", DAY],
+        gap_client(),
+    )
     assert code == 0
-    assert "Billable" not in out
+    assert "Site visit" not in out
+    assert "Tracked: 02:00 | Untracked: 03:00 | Inactive: 03:00" in out
 
 
-def test_entries_outside_the_untracked_time_are_not_billable(monkeypatch, capsys, tmp_path):
+def test_entries_outside_the_inactive_time_are_ignored(monkeypatch, capsys, tmp_path):
     text = TAGGED + ("i 2026-08-30 09:10:00  Other  Inside tracked time\no 2026-08-30 09:20:00\n")
     path = write(tmp_path, "tag.timeclock", text)
     out, code, _err = run_cli(
         monkeypatch, capsys, ["--format", "timesheet", "--timeclock", path, DAY], gap_client()
     )
     assert code == 0
-    assert "Billable: 03:00" in out
+    assert "Tracked: 05:00 | Untracked: 00:00 | Inactive: 00:00" in out
     assert "Inside tracked time" not in out
 
 
-def test_the_project_filter_applies_to_the_tagged_time(monkeypatch, capsys, tmp_path):
+def test_the_project_filter_hides_a_tagged_stretch_and_gives_it_back_to_inactive(
+    monkeypatch, capsys, tmp_path
+):
     path = write(tmp_path, "tag.timeclock", TAGGED)
     out, code, _err = run_cli(
         monkeypatch,
@@ -90,8 +99,9 @@ def test_the_project_filter_applies_to_the_tagged_time(monkeypatch, capsys, tmp_
         gap_client(),
     )
     assert code == 0
-    assert "Billable: 00:00" in out
     assert "Site visit" not in out
+    # the excluded tagged hour is no longer tracked: it falls back to Inactive and Untracked
+    assert "Tracked: 02:00 | Untracked: 03:00 | Inactive: 03:00" in out
 
 
 def test_a_timeclock_needs_the_timesheet_format(monkeypatch, capsys, tmp_path):
@@ -170,12 +180,12 @@ def test_the_file_takes_over_the_task_time_it_covers(monkeypatch, capsys, tmp_pa
     # the 30 minutes of Review inside the tagged 10:00-11:00 are no longer Review's
     assert re.search(r"Review\s+\|\s+00:30\s+\|\s+1", out)
     assert "Visit" in out and "01:00" in out
-    # Tracked + Untracked + Billable = Wall Clock: 3 + 1 + 1 = 5
-    assert "Tracked: 03:00 | Untracked: 01:00 | Inactive: 01:00 | Billable: 01:00" in out
+    # Tracked + Untracked = Wall Clock: 4 + 1 = 5; the 12-13 gap is the only untracked time
+    assert "Tracked: 04:00 | Untracked: 01:00 | Inactive: 01:00" in out
     assert "Wall Clock: 05:00" in out
 
 
-def test_the_project_filter_hides_rows_and_billable_but_not_the_override(
+def test_the_project_filter_hides_rows_and_gives_the_excluded_tag_back(
     monkeypatch, capsys, tmp_path
 ):
     path = write(tmp_path, "override.timeclock", OVERRIDE)
@@ -188,7 +198,5 @@ def test_the_project_filter_hides_rows_and_billable_but_not_the_override(
     assert code == 0
     assert "Visit" not in out
     assert "Review" in out
-    assert "Billable: 00:00" in out
-    # the tagged time still leaves Untracked and Tracked: the filter only hides rows
-    assert "Untracked: 01:00" in out
-    assert "Tracked: 03:00" in out
+    # Office's Review stays tracked; the excluded tagged hour and the gap are untracked and inactive
+    assert "Tracked: 03:00 | Untracked: 02:00 | Inactive: 02:00" in out

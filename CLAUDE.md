@@ -33,7 +33,7 @@ asking.
 python3.14 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/aw-report :yesterday          # run against a local ActivityWatch server
 .venv/bin/aw-tag-untracked :today --out day.timeclock   # label untracked time (interactive)
-.venv/bin/aw-report --format timesheet --timeclock day.timeclock :today   # Billable time
+.venv/bin/aw-report --format timesheet --timeclock day.timeclock :today   # tagged time is Tracked
 ```
 
 A `pip install -e` from another checkout (for example the main checkout) points `aw_report` at
@@ -81,7 +81,7 @@ Layers depend only downward: `cli` -> `pipeline` -> `core` -> `utils`. Keep it t
 | metrics | `pipeline/models.py` | `TimeslotDuration`, `PeriodMetrics`, `ReportTotals`, `ReportContext` |
 | render | `pipeline/timeline_render.py` | timeline view (`print_timeline_report`) |
 | render | `pipeline/report_render.py` | hierarchical view (`print_report`, summary and totals printers) |
-| render | `pipeline/timesheet_render.py` | text timesheet (`--format timesheet`; uses the whole terminal width; long names wrap onto indented lines; `--seconds` for HH:MM:SS, `--nanoseconds` for nine digits): per-period task rows from raw taskwarrior events clipped to each period; check-in/out and wall clock from the machine spans (timeslots of the selected sources, default tasks); Active (not-AFK), Tracked (time of the pieces that carry events, tagged time left out), Inactive (AFK and gap time, untagged; `--` without afk) and Untracked (empty time with no event, minus the tagged time, so Tracked + Untracked + Billable = wall clock) from the machine pieces; task rows from the slots' primary task, so overlapping tasks count once and Count is the number of distinct tasks; layout as `samples/timesheet_report.py` |
+| render | `pipeline/timesheet_render.py` | text timesheet (`--format timesheet`; uses the whole terminal width; long names wrap onto indented lines; `--seconds` for HH:MM:SS, `--nanoseconds` for nine digits): per-period task rows from raw taskwarrior events clipped to each period; check-in/out and wall clock from the machine spans (timeslots of the selected sources, default tasks); Active (not-AFK), Tracked (time of the shown pieces that carry events, and of the shown tagged entries), Inactive (AFK and gap time, minus the tagged time a shown entry takes over; `--` without afk) and Untracked (wall clock minus Tracked, so Tracked + Untracked = wall clock) from the machine pieces; the project filter decides what is shown; task rows from the slots' primary task, so overlapping tasks count once and Count is the number of distinct tasks; layout as `samples/timesheet_report.py` |
 | timeclock (standalone) | `timeclock/` | hledger timeclock entries for untracked time: `model.py` (Entry, Row), `parser.py`, `writer.py`, `tagging.py` (rows, merge), `editor.py` (pure state and frame, `run_editor(rows, screen)`), `keys.py`, `screen.py` (`CursesScreen`, `curses_session`: the only terminal code). Imports only the standard library (test: `tests/unit/timeclock/test_isolation.py`); see `docs/TIMECLOCK_TAGGING.md` |
 | pipeline | `pipeline/untracked.py` | report side of the timeclock: `inactive_intervals(slots)` (AFK and gap slots, no task involved), `apply_timeclock(machine, entries)` (inactive pieces cut at the entries; time inside an entry becomes a tagged piece that leaves the task rows and Tracked) |
 | cli | `cli/tag_untracked.py` | `aw-tag-untracked`: reads the AFK bucket only (inactive intervals), runs the editor, writes the timeclock file (`--in` merged, `--out` or stdout); `session_factory` is the test seam for the terminal |
@@ -133,10 +133,10 @@ Time metrics (domain definitions, keep them consistent in code and output):
 - **Offline time**: work done while the machine was off, for offline-tagged tasks only.
 - **Inactive time** (timesheet): the AFK periods plus the gaps between AFK events, from the AFK
   bucket alone, whatever task runs in them. Untagged; `--` without the afk source.
-- **Billable time** (timesheet with `--timeclock`): the time of the timeclock entries inside inactive
-  time. The entries take over the task time they cover, so it is counted once. A project filter
-  hides Billable and the rows, never the counters. Tracked tasks are not billable; `+OFFLINE`
-  billability is deferred (`docs/TIMECLOCK_TAGGING.md`).
+- **Tagged time** (timesheet with `--timeclock`): the timeclock entries inside inactive time. A shown
+  entry is Tracked and takes over the inactive time and the task time it covers, so it is counted
+  once. A project filter that excludes an entry sends its time back to Inactive and Untracked.
+  `+OFFLINE` billability is deferred (`docs/TIMECLOCK_TAGGING.md`).
 - `Total day = online + offline`.
 
 ## 7. Configuration
@@ -207,7 +207,7 @@ When you fix one of these: the strict xfail will fail; remove its marker and upd
 - `tests/unit/timeclock/` - the timeclock package: parser, writer, tagging, editor driven by scripted
   keys (no terminal), curses screen with a fake module and a pseudo-terminal.
 - `tests/characterization/test_cli_tag_untracked.py`, `test_cli_timesheet_timeclock.py` - the writer
-  CLI and the timesheet Billable output, through the fake ActivityWatch.
+  CLI and the timesheet's tagged time, through the fake ActivityWatch.
 - Stub the ActivityWatch client with `FakeActivityWatchClient`; stub `subprocess.run` for TaskWarrior
   calls; never call a real `task` binary or a live server from a test.
 
@@ -414,7 +414,7 @@ are not yet deprecated.
 
 `aw-tag-untracked` labels the inactive intervals (AFK periods and gaps, AFK bucket only) of a period
 with an account and a description, in an hledger timeclock file. `aw-report --format timesheet
---timeclock FILE` applies the entries to the inactive time: the tagged time is Billable, it leaves
+--timeclock FILE` applies the entries to the inactive time: the tagged time is Tracked, it leaves
 the task rows and Tracked, and Inactive and Untracked do not count it again. Design, decisions and
 deferred items: `docs/TIMECLOCK_TAGGING.md`. Deferred: billable time for `+OFFLINE` tracked tasks,
 and editing slot boundaries.

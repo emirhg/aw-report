@@ -702,7 +702,7 @@ def _run(profiler: StageProfiler):
             columns = get_terminal_width()
 
         def shown(project: str, task: str) -> bool:
-            """The project filter: it hides rows and Billable, never the counters."""
+            """The project filter: the rows and Tracked count only what it keeps."""
             return event_filter.should_include_entry(
                 {"project": project, "task": task, "type": "regular"}
             )
@@ -721,7 +721,6 @@ def _run(profiler: StageProfiler):
                 "nanoseconds" if args.nanoseconds else "seconds" if args.seconds else "minutes"
             ),
             keep=shown,
-            with_billable=timeclock_entries is not None,
         )
         return 0
 
