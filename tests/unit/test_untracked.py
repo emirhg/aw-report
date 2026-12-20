@@ -26,9 +26,11 @@ def slot(start: float, end: float, afk_state=None, task=None) -> ReportTimelineS
     )
 
 
-def piece(start: float, end: float, **kwargs) -> MachineSlot:
-    fields = {"active_seconds": 0.0, "has_events": True, "has_afk_state": True, **kwargs}
-    return MachineSlot(start=at(start), end=at(end), **fields)
+def piece(start: float, end: float, afk: bool = False, **kwargs) -> MachineSlot:
+    """A machine piece with events; ``afk`` marks an AFK event, which makes it inactive."""
+    fields = {"has_events": True, "has_afk_state": True, **kwargs}
+    fields.setdefault("inactive", afk or not fields["has_events"])
+    return MachineSlot(start=at(start), end=at(end), afk=afk, **fields)
 
 
 def entry(start: float, end: float, account: str = "Climb:Higuera", text: str = "") -> Entry:
@@ -61,11 +63,7 @@ def test_no_inactive_slot_means_no_interval():
 
 
 def test_an_entry_inside_an_inactive_piece_takes_it_over():
-    machine = [
-        piece(
-            0, 2, inactive=True, active_seconds=0.0, project="Office", title="Review", task_key="t"
-        )
-    ]
+    machine = [piece(0, 2, afk=True, project="Office", title="Review", task_key="t")]
     pieces = apply_timeclock(machine, [entry(0.5, 1.0, text="Visit")])
     assert [(p.start, p.end) for p in pieces] == [
         (at(0), at(0.5)),
@@ -82,35 +80,35 @@ def test_an_entry_inside_an_inactive_piece_takes_it_over():
     )
     assert after.task_key == "t" and after.has_events and not after.tagged
     # inside the entry the time is tagged: no events, the entry's names
-    assert inside.tagged and not inside.has_events and inside.inactive
+    assert inside.tagged and not inside.has_events and not inside.afk
     assert (inside.project, inside.title) == ("Climb.Higuera", "Visit")
 
 
 def test_an_entry_without_a_description_is_no_task():
-    machine = [piece(0, 1, inactive=True)]
+    machine = [piece(0, 1, afk=True)]
     [tagged] = apply_timeclock(machine, [entry(0, 1, text="")])
     assert tagged.title == NO_TASK
 
 
-def test_active_time_is_prorated_over_the_pieces():
-    machine = [piece(0, 4, inactive=True, active_seconds=3600.0)]
-    pieces = apply_timeclock(machine, [entry(1, 3)])
-    assert sum(p.active_seconds for p in pieces) == 3600.0
-    assert [round(p.active_seconds) for p in pieces] == [900, 1800, 900]
+def test_an_entry_inside_a_gap_piece_takes_it_over():
+    gap = piece(0, 2, has_events=False)
+    pieces = apply_timeclock([gap], [entry(0.5, 1.5, text="Visit")])
+    assert [p.tagged for p in pieces] == [False, True, False]
+    assert sum((p.end - p.start).total_seconds() for p in pieces) == 2 * 3600
 
 
-def test_active_pieces_are_never_split():
-    active = piece(0, 2, inactive=False)
+def test_a_tracked_piece_is_never_split():
+    active = piece(0, 2)
     assert apply_timeclock([active], [entry(0.5, 1.5)]) == [active]
 
 
 def test_an_entry_outside_the_inactive_piece_changes_nothing():
-    machine = [piece(0, 1, inactive=True)]
+    machine = [piece(0, 1, afk=True)]
     assert apply_timeclock(machine, [entry(5, 6)]) == machine
 
 
 def test_several_entries_inside_one_piece_each_take_their_own_part():
-    machine = [piece(0, 3, inactive=True)]
+    machine = [piece(0, 3, afk=True)]
     pieces = apply_timeclock(
         machine, [entry(0.5, 1, "Climb:A", "one"), entry(2, 2.5, "Office", "two")]
     )

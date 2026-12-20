@@ -25,8 +25,9 @@ def account_to_project(account: str) -> str:
 
 
 def inactive_intervals(slots: Iterable[ReportTimelineSlot]) -> list[Interval]:
-    """The inactive slots (AFK or untracked gap, whatever task runs) as merged, sorted intervals.
+    """The AFK and untracked-gap slots as merged, sorted intervals.
 
+    The tagger calls this with the AFK bucket alone (no task events), so every gap is empty time.
     Touching intervals merge, so an AFK period that runs into a gap is one interval.
     """
     spans = sorted((slot.start, slot.end) for slot in slots if slot.afk_state in INACTIVE_STATES)
@@ -71,10 +72,8 @@ def _split(piece: MachineSlot, entries: list[Entry]) -> list[MachineSlot]:
         | {max(entry.start, piece.start) for _, entry in overlapping}
         | {min(entry.end, piece.end) for _, entry in overlapping}
     )
-    whole = (piece.end - piece.start).total_seconds()
     pieces: list[MachineSlot] = []
     for begin, finish in zip(cuts, cuts[1:], strict=False):
-        share = (finish - begin).total_seconds() / whole
         owner = next(
             (
                 (index, entry)
@@ -84,18 +83,16 @@ def _split(piece: MachineSlot, entries: list[Entry]) -> list[MachineSlot]:
             None,
         )
         if owner is None:
-            pieces.append(
-                replace(piece, start=begin, end=finish, active_seconds=piece.active_seconds * share)
-            )
+            pieces.append(replace(piece, start=begin, end=finish))
             continue
         index, entry = owner
         pieces.append(
             MachineSlot(
                 start=begin,
                 end=finish,
-                active_seconds=piece.active_seconds * share,
                 has_events=False,
                 has_afk_state=piece.has_afk_state,
+                afk=False,
                 inactive=True,
                 project=account_to_project(entry.account),
                 title=entry.description or NO_TASK,

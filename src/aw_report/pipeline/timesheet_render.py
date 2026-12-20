@@ -1,12 +1,13 @@
-"""Text timesheet report: check-in, check-out, active, tracked, untracked and inactive time.
+"""Text timesheet report: check-in, check-out, tracked, active, untracked and inactive time.
 
 Check-in, check-out and the wall clock come from the machine pieces: the timeslots of the selected
-sources, clipped to each period. Active is the not-AFK time of those pieces (needs the afk source;
-shown as "--" without it). Inactive is the AFK and gap time, which a timeclock entry takes over
-when it covers it. Tracked is the time of the shown pieces that carry events (AFK-bucket events
-count, so AFK time without a task is Tracked too) and of the shown tagged entries; Untracked is the
-wall clock left after Tracked. The per-task table is the primary task of each slot, clipped to
-each period, so overlapping tasks count once. See CLAUDE.md section 13.
+sources, clipped to each period. The definitions (any read source, not a fixed bucket):
+- Tracked: time with an event (task, timeclock entry, or any other read source's event).
+- Untracked: the wall clock without Tracked.
+- Active: tracked time without an AFK event. Needs the afk source; "--" without it.
+- Inactive: untracked time plus AFK-event time. Without the afk source it is the untracked time.
+The per-task table is the primary task of each slot, clipped to each period, so overlapping tasks
+count once. See CLAUDE.md section 6.
 """
 
 import math
@@ -58,19 +59,21 @@ class TimesheetTask:
 
 @dataclass(frozen=True)
 class MachineSlot:
-    """One piece of a timeslot as the timesheet sees it: its span, active time, AFK state and task.
+    """One piece of a timeslot as the timesheet sees it: its span, AFK state and task.
 
-    ``inactive``: the AFK bucket says the machine was away (AFK time or an untracked gap).
+    ``has_events``: the piece carries at least one event of a selected source. ``afk``: an AFK
+    status event falls in the piece (the machine was away). ``inactive``: the piece is untracked
+    (no event) or has an AFK event; the timeclock file can take it over.
     ``project``, ``title`` and ``task_key`` name the task the piece belongs to; ``task_key``
-    identifies it (None: no task). A ``tagged`` piece is inactive time labelled by the timeclock
-    file: it has no events, and its names are the entry's.
+    identifies it (None: no task). A ``tagged`` piece is time labelled by the timeclock file: it
+    has no events of its own, counts as a task (Tracked, not AFK), and its names are the entry's.
     """
 
     start: datetime
     end: datetime
-    active_seconds: float  # the piece's not-AFK time (zero without the afk source)
-    has_events: bool  # the piece carries at least one event of a selected source
+    has_events: bool
     has_afk_state: bool  # the afk source covers this piece
+    afk: bool = False
     inactive: bool = False
     project: str | None = None
     title: str | None = None
@@ -88,7 +91,7 @@ class TimesheetPeriod:
     untracked_seconds: float
     wall_seconds: float
     tasks: tuple[TimesheetTask, ...]
-    inactive_seconds: float | None = None  # AFK and gap time not taken over by a shown entry
+    inactive_seconds: float
 
 
 def clock(seconds: float, precision: Precision = "minutes") -> str:
@@ -160,14 +163,15 @@ def _summarise(
 ) -> TimesheetPeriod | None:
     """One period's summary from the machine pieces clipped to [lo, hi); None when none remain.
 
-    Tracked is the time of the shown pieces that carry events, and of the shown tagged entries.
-    Inactive is the AFK and gap time, except the tagged time that a shown entry takes over.
-    Untracked is what is left of the wall clock after Tracked. The filter (``keep``) decides what
-    is shown: the rows and Tracked. A filtered-out tagged entry falls back to Inactive and
-    Untracked.
+    Tracked is the time of the shown pieces that carry an event (a tagged entry counts as one).
+    Active is the tracked time without an AFK event (needs the afk source; None without it).
+    Inactive is the untracked time (no event) plus the AFK-event time; without the afk source it
+    is the untracked time alone. Untracked is the wall clock left after Tracked.
+    The filter (``keep``) decides what is shown: the rows, Tracked and Active. Inactive does not
+    depend on the filter, except that a filtered-out tagged entry stays Inactive.
     """
-    active = tracked = inactive = 0.0
-    known = False
+    known = False  # the afk source covers the pieces
+    events = afk = tagged_hidden = tracked = active = 0.0
     clipped: list[tuple[datetime, datetime]] = []
     groups: dict[str | None, _Group] = {}
     for piece in machine:
@@ -177,12 +181,18 @@ def _summarise(
         clipped.append((begin, finish))
         seconds = (finish - begin).total_seconds()
         known = known or piece.has_afk_state
-        active += piece.active_seconds * seconds / (piece.end - piece.start).total_seconds()
+        has_event = piece.tagged or piece.has_events
         shown = _shown(keep, piece)
-        if shown and (piece.tagged or piece.has_events):
+        if has_event:
+            events += seconds
+        if piece.afk:
+            afk += seconds
+        if piece.tagged and not shown:
+            tagged_hidden += seconds
+        if shown and has_event:
             tracked += seconds
-        if piece.inactive and not (piece.tagged and shown):
-            inactive += seconds
+            if not piece.afk:
+                active += seconds
         if piece.task_key is not None and shown:
             group = groups.setdefault(piece.title, _Group(project=piece.project))
             group.seconds += seconds
@@ -210,7 +220,7 @@ def _summarise(
         check_out=check_out,
         active_seconds=active if known else None,
         tracked_seconds=tracked,
-        inactive_seconds=inactive if known else None,
+        inactive_seconds=max(wall - events, 0.0) + afk + tagged_hidden,
         untracked_seconds=max(wall - tracked, 0.0),
         wall_seconds=wall,
         tasks=tuple(tasks),
@@ -226,14 +236,16 @@ def machine_slots_from_timeslots(slots: Iterable[ReportTimelineSlot]) -> list[Ma
     pieces = []
     for slot in slots:
         task = slot.task_event
+        afk = slot.afk_state == "afk"
+        has_events = bool(slot.events)
         pieces.append(
             MachineSlot(
                 start=slot.start,
                 end=slot.end,
-                active_seconds=slot.breakdown.active.total_seconds(),
-                has_events=bool(slot.events),
+                has_events=has_events,
                 has_afk_state=slot.afk_state is not None,
-                inactive=slot.afk_state in ("afk", "untracked"),
+                afk=afk,
+                inactive=afk or not has_events,
                 project=None if task is None else _text(task.data.get("project"), NO_PROJECT),
                 title=None if task is None else _text(task.data.get("title"), NO_TASK),
                 task_key=None if task is None else (task.uuid or id(task)),
@@ -248,7 +260,6 @@ def machine_slots_from_events(events: Iterable[Event]) -> list[MachineSlot]:
         MachineSlot(
             start=event.timestamp,
             end=event.timestamp + event.duration,
-            active_seconds=0.0,
             has_events=True,
             has_afk_state=False,
             project=_text(event.data.get("project"), NO_PROJECT),
@@ -407,7 +418,7 @@ def _period_lines(
     ]
     third = [
         f"Untracked: {clock(period.untracked_seconds, precision)}",
-        f"Inactive: {_amount(period.inactive_seconds, precision)}",
+        f"Inactive: {clock(period.inactive_seconds, precision)}",
     ]
     return _aligned([first, second, third], width)
 
@@ -425,14 +436,14 @@ def _total_parts(periods: list[TimesheetPeriod], precision: Precision) -> list[s
         return sum(v for v in values if v is not None)
 
     active = total([p.active_seconds for p in periods])
-    inactive = total([p.inactive_seconds for p in periods])
+    inactive = sum(p.inactive_seconds for p in periods)
     tracked = sum(p.tracked_seconds for p in periods)
     untracked = sum(p.untracked_seconds for p in periods)
     wall = sum(p.wall_seconds for p in periods)
     parts = [
         f"Tracked: {clock(tracked, precision)}",
         f"Untracked: {clock(untracked, precision)}",
-        f"Inactive: {_amount(inactive, precision)}",
+        f"Inactive: {clock(inactive, precision)}",
     ]
     parts += [f"Active: {_amount(active, precision)}", f"Wall Clock: {clock(wall, precision)}"]
     return parts

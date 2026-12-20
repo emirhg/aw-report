@@ -137,16 +137,18 @@ def test_every_mode_builds_without_error(mode):
     assert len(periods) == 1
 
 
-def _slot(begin, end, active=0.0, events=True, afk=True):
-    """A machine span: an event-bearing slot unless ``events`` is False (an empty gap slot)."""
+def _slot(begin, end, afk=False, events=True, known=True):
+    """A machine span: with events unless ``events`` is False (an empty gap); ``afk`` marks an
+    AFK event in it; ``known`` says the afk source covers it."""
     from aw_report.pipeline.timesheet_render import MachineSlot
 
     return MachineSlot(
         start=datetime(2026, 8, 30, *begin, tzinfo=UTC),
         end=datetime(2026, 8, 30, *end, tzinfo=UTC),
-        active_seconds=active,
         has_events=events,
-        has_afk_state=afk,
+        has_afk_state=known,
+        afk=afk,
+        inactive=afk or not events,
     )
 
 
@@ -166,8 +168,8 @@ def _day(machine=None, events=None):
 
 def test_check_in_and_out_come_from_the_machine_spans_not_the_tasks():
     machine = [
-        _slot((8, 30), (8, 50), active=1200.0),
-        _slot((9, 0), (12, 0), active=3600.0 * 2),
+        _slot((8, 30), (8, 50)),
+        _slot((9, 0), (12, 0)),
     ]
     (period,) = _day(machine)
     assert period.check_in == datetime(2026, 8, 30, 8, 30, tzinfo=UTC)
@@ -177,24 +179,25 @@ def test_check_in_and_out_come_from_the_machine_spans_not_the_tasks():
 
 def test_tracked_is_the_event_bearing_time_and_untracked_the_empty_time():
     machine = [
-        _slot((9, 0), (10, 0), active=3600.0),  # events, active
-        _slot((10, 0), (10, 30), active=1800.0),  # events, active
-        _slot((10, 30), (11, 30), active=0.0),  # events, AFK (no active time)
+        _slot((9, 0), (10, 0)),  # events, not AFK
+        _slot((10, 0), (10, 30)),  # events, not AFK
+        _slot((10, 30), (11, 30), afk=True),  # events, AFK
         _slot((11, 30), (12, 0), events=False),  # empty gap: no event at all
-        _slot((12, 0), (12, 10), active=0.0),  # events, AFK
+        _slot((12, 0), (12, 10), afk=True),  # events, AFK
     ]
     (period,) = _day(machine)
-    assert period.active_seconds == 3600 + 1800
+    assert period.active_seconds == 90 * 60  # tracked and not AFK
     assert period.tracked_seconds == 150 * 60 + 10 * 60  # every slot with events
     assert period.untracked_seconds == 30 * 60  # the empty gap only
+    assert period.inactive_seconds == 30 * 60 + 60 * 60 + 10 * 60  # the gap and the AFK events
     assert period.wall_seconds == 190 * 60  # 09:00 to 12:10
 
 
 def test_tracked_plus_untracked_is_always_the_wall_clock():
     machine = [
-        _slot((9, 0), (9, 40), active=900.0),
+        _slot((9, 0), (9, 40)),
         _slot((9, 40), (10, 0), events=False),
-        _slot((10, 0), (10, 15), active=0.0, afk=False),
+        _slot((10, 0), (10, 15), afk=True),
     ]
     for period in _day(machine):
         assert abs(period.tracked_seconds + period.untracked_seconds - period.wall_seconds) < 1
@@ -205,26 +208,29 @@ def test_tasks_only_tracked_is_the_task_time_and_untracked_the_gap_between_tasks
     (period,) = build_timesheet(events, "day", local(2026, 11, 2), local(2026, 11, 2, 23), 0, TZ)
     assert period.active_seconds is None
     assert period.tracked_seconds == 3600
+    assert period.inactive_seconds == 1800  # the gap, as the AFK source is not read
     assert period.untracked_seconds == 1800  # 15:30 to 16:00, no task
     assert period.wall_seconds == 90 * 60
 
 
-def test_without_the_afk_source_active_is_unknown_but_untracked_is_not():
+def test_without_the_afk_source_active_is_unknown_and_inactive_is_the_untracked_time():
     machine = [
-        _slot((9, 0), (9, 30), afk=False, events=True),
-        _slot((9, 30), (10, 0), afk=False, events=False),
+        _slot((9, 0), (9, 30), known=False),
+        _slot((9, 30), (10, 0), events=False, known=False),
     ]
     (period,) = _day(machine)
     assert period.active_seconds is None
     assert period.untracked_seconds == 1800
+    assert period.inactive_seconds == 1800
 
 
 def test_a_period_with_activity_but_no_task_time_is_listed_with_no_tasks():
-    (period,) = _day([_slot((9, 0), (10, 0), active=3600.0)])
+    (period,) = _day([_slot((9, 0), (10, 0))])
     assert period.active_seconds == 3600
     assert period.tracked_seconds == 3600
     assert period.untracked_seconds == 0
     assert period.tasks == ()
+    assert period.inactive_seconds == 0
 
 
 class TestSeconds:
@@ -453,7 +459,8 @@ class TestMachinePieces:
     def _piece(self, start: float, end: float, **kwargs):
         from aw_report.pipeline.timesheet_render import MachineSlot
 
-        fields = {"active_seconds": 0.0, "has_events": True, "has_afk_state": True, **kwargs}
+        fields = {"has_events": True, "has_afk_state": True, **kwargs}
+        fields.setdefault("inactive", fields.get("afk", False) or not fields["has_events"])
         return MachineSlot(start=self._at(start), end=self._at(end), **fields)
 
     def _period(self, pieces, keep=None):
@@ -481,22 +488,28 @@ class TestMachinePieces:
         )
         assert period.tasks[0].count == 2
 
-    def test_inactive_time_is_the_untagged_afk_and_gap_time(self):
+    def test_inactive_is_the_untracked_time_plus_the_afk_events(self):
         period = self._period(
             [
-                self._piece(0, 1, has_events=True, inactive=False),
-                self._piece(1, 2, has_events=True, inactive=True),
-                self._piece(2, 3, has_events=False, inactive=True),
+                self._piece(0, 1),
+                self._piece(1, 2, afk=True),
+                self._piece(2, 3, has_events=False),
             ]
         )
-        assert period.inactive_seconds == 2 * 3600.0
+        assert period.active_seconds == 3600.0
         assert period.tracked_seconds == 2 * 3600.0
         assert period.untracked_seconds == 3600.0
+        assert period.inactive_seconds == 2 * 3600.0  # the AFK hour and the gap
 
-    def test_inactive_is_unknown_without_the_afk_source(self):
-        period = self._period([self._piece(0, 1, has_afk_state=False, has_events=True)])
-        assert period.inactive_seconds is None
+    def test_inactive_is_the_untracked_time_without_the_afk_source(self):
+        period = self._period(
+            [
+                self._piece(0, 1, has_afk_state=False),
+                self._piece(2, 3, has_afk_state=False),
+            ]
+        )
         assert period.active_seconds is None
+        assert period.inactive_seconds == 3600.0  # the gap between the two events
 
     def test_a_shown_tagged_piece_is_tracked_and_leaves_inactive(self):
         period = self._period(
@@ -504,7 +517,6 @@ class TestMachinePieces:
                 self._piece(
                     0,
                     1,
-                    inactive=True,
                     has_events=False,
                     tagged=True,
                     project="Climb",
@@ -512,10 +524,11 @@ class TestMachinePieces:
                     task_key=("entry", 0),
                 ),
                 self._piece(1, 2, has_events=True, project="Office", title="Review", task_key="r"),
-                self._piece(2, 3, has_events=False, inactive=True),
+                self._piece(2, 3, has_events=False),
             ]
         )
         assert period.tracked_seconds == 2 * 3600.0  # the tagged hour and the Review hour
+        assert period.active_seconds == 2 * 3600.0  # tagged time is a task, not AFK
         assert period.inactive_seconds == 3600.0  # the gap only
         assert period.untracked_seconds == 3600.0  # the gap: empty time
         assert period.wall_seconds == 3 * 3600.0
@@ -526,7 +539,6 @@ class TestMachinePieces:
             self._piece(
                 0,
                 1,
-                inactive=True,
                 has_events=False,
                 tagged=True,
                 project="Climb",
@@ -538,7 +550,7 @@ class TestMachinePieces:
         period = self._period(pieces, keep=lambda project, task: project == "Office")
         assert [t.title for t in period.tasks] == ["Review"]
         assert period.tracked_seconds == 3600.0
-        assert period.inactive_seconds == 3600.0  # the excluded tagged hour
+        assert period.inactive_seconds == 3600.0  # the excluded tagged hour, and no AFK
         assert period.untracked_seconds == 3600.0  # ...and it is empty time now
         assert period.tracked_seconds + period.untracked_seconds == period.wall_seconds
 
@@ -546,17 +558,17 @@ class TestMachinePieces:
         pieces = [
             self._piece(0, 1, has_events=True, project="Climb", title="Visit", task_key="a"),
             self._piece(
-                1, 2, has_events=True, inactive=True, project="Climb", title="Visit", task_key="a"
+                1, 2, has_events=True, afk=True, project="Climb", title="Visit", task_key="a"
             ),
             self._piece(2, 3, has_events=True, project="Office", title="Review", task_key="r"),
         ]
         period = self._period(pieces, keep=lambda project, task: project == "Office")
         assert period.tracked_seconds == 3600.0  # only Review
-        assert period.inactive_seconds == 3600.0  # the AFK hour of the excluded task
+        assert period.inactive_seconds == 3600.0  # the AFK hour of the excluded task, still AFK
         assert [t.title for t in period.tasks] == ["Review"]
 
     def test_afk_only_time_stays_tracked_under_a_filter(self):
-        pieces = [self._piece(0, 1, has_events=True)]  # AFK events, no task
+        pieces = [self._piece(0, 1, has_events=True)]  # events, no task
         period = self._period(pieces, keep=lambda project, task: False)
         assert period.tracked_seconds == 3600.0
         assert period.untracked_seconds == 0.0  # the whole wall clock is tracked
@@ -579,4 +591,5 @@ class TestMachinePieces:
         ]
         [period] = build_timesheet(events, "day", self.DAY_START, self.DAY_END, 0, UTC)
         assert (period.tasks[0].seconds, period.tasks[0].count) == (7200.0, 2)
-        assert period.inactive_seconds is None
+        assert period.active_seconds is None
+        assert period.inactive_seconds == 3600.0  # the gap between the two events
