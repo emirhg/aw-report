@@ -267,7 +267,7 @@ of the selected sources: by default only tasks (so the span is the tracked tasks
 📅 Monday, Nov 09, 2026
    Check-in:  06:31 | Check-out: 07:04 | Wall Clock: 00:34
    Tracked:   00:34 | Active:    --
-   Untracked: 00:00 | Inactive:  --
+   Untracked: 00:00 | Inactive:  00:00
 ------------------------------------------------------------------------------
     Project              | Task Title                             | Hours  | Count
 ```
@@ -275,16 +275,19 @@ Times are HH:MM (rounded to the minute, 24-hour clock). `--seconds` shows HH:MM:
 with seconds. `--nanoseconds` shows HH:MM:SS.nnnnnnnnn; the start and end come from
 the exact timestamps (ActivityWatch records microseconds, so the last three digits are 000), and Tracked
 plus Untracked equals Wall Clock at that precision. The period's times are:
-- **Tracked**: the time covered by timeslots that carry events of the selected sources (tasks, AFK or
-  window), AFK included.
-- **Untracked**: the empty time: stretches between check-in and check-out where no event was reported,
-  whatever the source, minus the tagged time (so the tagged time is not counted twice). This is not
-  the timeline's UNTRACKED column, which is AFK-gap time.
-- **Inactive**: the machine was away: the AFK periods plus the gaps between AFK events of a day, from
-  the AFK bucket alone, whatever task runs in them. The tagged time leaves it. `--` without the `afk`
-  source. Inactive overlaps Untracked for the gaps and Active/Tracked for the AFK time that has events.
-- **Active**: the not-AFK time of the machine (needs the `afk` source; `--` without it).
-- **Wall Clock**: check-out minus check-in. Tracked plus Untracked always equals it.
+- **Tracked**: the time of the timeslots that carry an event of any selected source (tasks, AFK,
+  window, or a timeclock entry). A slot with only AFK events is Tracked too.
+- **Untracked**: the wall clock minus Tracked: the stretches between check-in and check-out where no
+  event was recorded.
+- **Active**: tracked time with no AFK event (the machine was not away). Needs the `afk` source;
+  `--` without it.
+- **Inactive**: untracked time plus the time of AFK events. The machine was away, or nothing was
+  recorded. Without the `afk` source it is the untracked time alone.
+- **Wall Clock**: check-out minus check-in. Tracked + Untracked and Active + Inactive both equal it
+  when the `afk` source is read (the filter can lower Tracked; see below).
+
+Tracked and Active are the timeslots' time, so a task that runs in an untracked gap counts as Tracked
+and Active. This is not the timeline's UNTRACKED column, which is AFK-gap time.
 Each task's Hours is its taskwarrior time, clipped to the period.
 
 The report uses the whole terminal width. A long project or task name is not cut: it continues on the
@@ -305,9 +308,10 @@ inside it loses that time: its row no longer counts it, so it is counted once. T
 tagged entries appear as task rows (account as project, description as task). `--timeclock` reads the
 AFK data by default (`--source tasks,afk`), so the period span is the machine's day.
 
-A project filter (`--project`, `exclude_projects`) applies to all tracked time: the rows and Tracked
-count only the projects it keeps. A tagged stretch whose project is excluded is no longer tracked: it
-falls back to Inactive and Untracked, so Tracked + Untracked still equals Wall Clock.
+A project filter (`--project`, `exclude_projects`) applies to all tracked time: the rows, Tracked and
+Active count only the projects it keeps. Time of an excluded project is Untracked, which then means
+"not tracked by the selected projects". A tagged stretch whose project is excluded falls back to
+Inactive as well. Tracked + Untracked still equals Wall Clock.
 
 ### Tagging inactive time (`aw-tag-untracked`)
 

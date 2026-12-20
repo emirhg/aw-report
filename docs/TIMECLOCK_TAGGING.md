@@ -23,21 +23,18 @@ be billed. Two tools:
 - **What is tagged**: the inactive intervals, from the AFK bucket alone: AFK periods and the
   untracked gaps between AFK events of a day. Taskwarrior is not read by the tagger, so a task never
   changes what is offered. Touching intervals are one row. They are rounded inward to whole seconds.
-- **The file takes over**: inside an entry the time is tagged. It leaves the task rows and Tracked,
-  and it is not counted again as Inactive or Untracked. A task running inside a tagged stretch loses
-  that time. Time outside every entry keeps its own data. Entries outside inactive time are ignored.
-- **Tracked** = the tagged time, plus the time of the shown task and AFK pieces with events. A
-  shown tagged stretch is tracked work: it leaves Inactive and the task rows, so no time is counted
-  twice. Tracked time, including `+OFFLINE` tasks, is not billed (offline billability is deferred).
-- **Inactive** (timesheet) = the untagged AFK and gap time. A tagged stretch whose project is
-  excluded by the filter falls back to Inactive. Inactive and Untracked both include the gaps;
-  Untracked is the empty time, Inactive is the machine being away.
+- **The file takes over**: inside an entry the time is tagged. It is a task (Tracked, Active), it
+  leaves the task rows of the time it covers, and it is counted once. A task running inside a tagged
+  stretch loses that time. Time outside every entry keeps its own data. Entries outside inactive
+  time are ignored.
+- **Tracked** = the time of the pieces with any event, tagged stretches included. Tracked time,
+  including `+OFFLINE` tasks, is not billed (offline billability is deferred).
+- **Active** = Tracked without an AFK event. A shown tagged stretch is Active.
+- **Inactive** = untracked time plus AFK-event time. A tagged stretch whose project is excluded by the
+  filter falls back to Inactive.
 - **Untracked** = wall clock minus Tracked, so Tracked + Untracked = Wall Clock.
 - **Filters**: `--project` and the config's `exclude_projects` apply to all tracked time. They decide
-  which tasks and tagged entries count in Tracked and show as rows; an excluded tagged stretch falls
-  back to Inactive and Untracked.
-- **Inactive** (timesheet) = the untagged AFK and gap time. Inactive and Untracked both include the
-  gaps; Untracked is the empty time, Inactive is the machine being away.
+  which tasks and tagged entries count in Tracked and Active and show as rows.
 - **Project names**: colons in the account become dots (`Climb:Higuera` -> `Climb.Higuera`).
 - **Output**: `--in` keeps every entry of the file that is not replaced. A row is replaced when an
   entry has exactly its span. Clearing a row's account removes its entry. The output is sorted by
@@ -56,8 +53,8 @@ be billed. Two tools:
   AFK data), so the period span is the machine's day. An explicit `--source` without `afk` is an
   error. The third line of each period is Untracked and Inactive. Task rows come from the
   machine pieces: the primary task of each slot, so overlapping tasks count once, and Count is the
-  number of distinct tasks. Untracked is the empty time minus the tagged time, so each stretch of
-  time is counted once: Tracked + Untracked = Wall Clock.
+  number of distinct tasks. Tracked + Untracked = Wall Clock, and Active + Inactive = Wall Clock
+  when the afk source is read.
 
 ## Module layout
 
@@ -100,5 +97,4 @@ be billed. Two tools:
 - `BUG(period-header-date)` in `src/aw_report/pipeline/report_render.py`: the timeline header shows
   UTC dates in the evening. Timeclock output uses local dates.
 - The timesheet's Tracked line counts the time of every slot that carries an event of the selected
-  sources, AFK included (CLAUDE.md section 4). With `--timeclock` the AFK slots are selected, so
-  Tracked includes the not-AFK time of the machine.
+  sources, AFK included (CLAUDE.md section 6).
