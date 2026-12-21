@@ -12,6 +12,7 @@ from typing import Any
 from aw_report.core.filtering import NO_PROJECT
 from aw_report.pipeline.models import ReportTotals
 from aw_report.pipeline.processors import ProductivityBreakdown
+from aw_report.pipeline.timesheet_render import Counters
 from aw_report.utils.deprecation import deprecated
 from aw_report.utils.formatting import (
     format_duration,
@@ -48,6 +49,7 @@ def print_report_summary(
     total_offline_time: timedelta | None = None,
     afk_time: timedelta | None = None,
     total_time_all: timedelta | None = None,
+    wall_clock: timedelta | None = None,
 ) -> None:
     """Print report header with SUMMARY section at the top.
 
@@ -116,9 +118,13 @@ def print_report_summary(
         period_line += f" {window_str}"
     print(period_line)
 
+    if wall_clock is not None:
+        from aw_report.utils.formatting import format_duration
+
+        print(f"Wall Clock{' ' * (32 - 10)}{format_duration(wall_clock)}")
     # Show actual tracked activity window (first to last event) with duration if available
     # Use passed tracked_activity if provided, otherwise calculate from event times
-    if tracked_activity or (first_event_time and last_event_time):
+    elif tracked_activity or (first_event_time and last_event_time):
         from aw_report.utils.formatting import format_duration
 
         if tracked_activity:
@@ -245,6 +251,51 @@ def print_totals_line(level: int, label: str, value_str: str) -> None:
     print(f"{(indent + label).ljust(TOTALS_LABEL_WIDTH)}{indent}{value_str}")
 
 
+def print_totals_table(counters: Counters, productivity: ProductivityBreakdown | None) -> None:
+    """The TOTALS table: rows are the parts of the wall clock, columns are the totals they feed.
+
+    Wall Clock is Active plus Inactive, and Inactive is AFK events plus Untracked. Tracked is
+    Active plus AFK events. A ``*`` marks the rows that feed Tracked; the Tracked total is their
+    sum. Without the afk source Active and AFK events show "--", and Inactive is the untracked time.
+    """
+
+    def cell(value: float | None) -> str:
+        return "--" if value is None else format_duration(timedelta(seconds=value))
+
+    active = counters.active
+    afk = counters.afk_events
+    fed = "*" if active is not None else ""
+    label_width = 28
+    value_width = 13
+    print(f"{'':<{label_width}}{'Wall Clock':>{value_width}}{'Tracked':>{value_width}}")
+    rows = [
+        ("Active", active, active, fed),
+        ("Inactive", counters.inactive, None, ""),
+        ("  AFK events", afk, afk, fed),
+        ("  Untracked", counters.untracked, None, ""),
+    ]
+    for label, wall, tracked, mark in rows:
+        print(
+            f"{label:<{label_width}}{cell(wall):>{value_width}}"
+            f"{cell(tracked):>{value_width}}  {mark}".rstrip()
+        )
+    print(
+        f"{'Total':<{label_width}}{cell(counters.wall):>{value_width}}"
+        f"{cell(counters.tracked):>{value_width}}"
+    )
+    if productivity is not None and active is not None:
+        print(
+            f"  Active: productive {format_duration(productivity.active_productive)}, "
+            f"unproductive {format_duration(productivity.active_unproductive)}, "
+            f"undefined {format_duration(productivity.active_undefined)}"
+        )
+        print(
+            f"  AFK events: productive {format_duration(productivity.afk_productive)}, "
+            f"unproductive {format_duration(productivity.afk_unproductive)}, "
+            f"undefined {format_duration(productivity.afk_undefined)}"
+        )
+
+
 def print_report_totals(
     total_time_all: timedelta | ReportTotals,
     total_productive_all: timedelta | None = None,
@@ -256,8 +307,12 @@ def print_report_totals(
     first_event_time: datetime | None = None,
     last_event_time: datetime | None = None,
     productivity: ProductivityBreakdown | None = None,
+    counters: Counters | None = None,
 ) -> None:
     """Print TOTALS section with hierarchical breakdown of time composition.
+
+    With ``counters`` (the timesheet's counter rules, see Counters) the section is the table of
+    print_totals_table; the other arguments then only add the offline and break lines.
 
     Shows Total Time (grand total of all system-recorded time) with nested breakdown:
     - Online Time (AFK + non-AFK combined; time system was actively recording)
@@ -294,6 +349,18 @@ def print_report_totals(
         total_non_afk: (Old API) Active Time — non-AFK time only (for nested breakdown, shown only
         if non-zero)
     """
+    if counters is not None:
+        print()
+        print("TOTALS")
+        print("─" * get_terminal_width())
+        print_totals_table(counters, productivity)
+        if total_offline and total_offline > timedelta(seconds=1):
+            print_totals_line(0, "Offline", format_duration(total_offline))
+        if total_break and total_break > timedelta(0):
+            print_totals_line(0, "Break Time", format_duration(total_break))
+        print("=" * get_terminal_width())
+        return
+
     # Handle both old-style parameters and new ReportTotals object
     if isinstance(total_time_all, ReportTotals):
         # New API: accept ReportTotals object
@@ -582,6 +649,7 @@ def print_report(
     distracting_time: timedelta | None = None,
     unscored_time: timedelta | None = None,
     productivity: ProductivityBreakdown | None = None,
+    counters: Counters | None = None,
     sort_by_duration: bool = False,
     sort_by_score: bool = True,
     current_session_start: datetime | None = None,
@@ -675,6 +743,7 @@ def print_report(
         last_break_duration=last_break_duration,
         total_offline_time=total_offline_time or timedelta(0),
         afk_time=afk_time,
+        wall_clock=None if counters is None else timedelta(seconds=counters.wall),
         total_time_all=total_time_all,
     )
 
@@ -799,4 +868,5 @@ def print_report(
         first_event_time=first_event_time,
         last_event_time=last_event_time,
         productivity=productivity,
+        counters=counters,
     )

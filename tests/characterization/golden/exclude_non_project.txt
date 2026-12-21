@@ -2,7 +2,7 @@
 SUMMARY
 ────────────────────────────────────────────────────────────────────────────────
 Period                          2026-08-30 (2026-08-30 09:00:00 to 2026-08-30 12:00:00)
-Tracked Activity                03:00:00
+Wall Clock                      03:10:00
 Active Time                     02:15:00
 Project Tracking                100.0% (02:45:00)
 Current Session                 00:45:00 (10:45 to 11:30)
@@ -19,12 +19,13 @@ W35 2026-08-30 Sun
 
 TOTALS
 ────────────────────────────────────────────────────────────────────────────────
-Total Time                                      02:45:00
-  Worked Time                                     02:45:00
-    Online                                          02:15:00
-      Active Time                                     02:15:00
-        Productive                                      00:00:00
-        Unproductive                                    00:00:00
-        Undefined                                       02:15:00
-    Offline                                         00:30:00
+                               Wall Clock      Tracked
+Active                           02:45:00     02:45:00  *
+Inactive                         00:25:00           --
+  AFK events                     00:25:00     00:25:00  *
+  Untracked                      00:00:00           --
+Total                            03:10:00     03:10:00
+  Active: productive 00:00:00, unproductive 00:00:00, undefined 02:15:00
+  AFK events: productive 00:00:00, unproductive 00:00:00, undefined 00:00:00
+Offline                                         00:30:00
 ================================================================================

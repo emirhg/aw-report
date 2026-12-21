@@ -146,6 +146,52 @@ def _label(key: date, mode: Mode) -> str:
     return f"{first} - {last.strftime('%A, %b %d, %Y')}"
 
 
+@dataclass(frozen=True)
+class Counters:
+    """Totals of a span, summed over its periods (seconds). ``active`` is None without AFK data.
+
+    The counter rules are those of the timesheet (see the module docstring): Tracked + Untracked
+    and Active + Inactive each equal the wall clock when the afk source is read.
+    """
+
+    wall: float
+    tracked: float
+    untracked: float
+    inactive: float
+    active: float | None
+
+    @property
+    def afk_events(self) -> float | None:
+        """AFK-event time inside Tracked (Tracked minus Active); None without AFK data."""
+        return None if self.active is None else self.tracked - self.active
+
+
+def counters(periods: Iterable[TimesheetPeriod]) -> Counters:
+    """The totals of the given periods (see Counters)."""
+    periods = list(periods)
+    active = [p.active_seconds for p in periods]
+    return Counters(
+        wall=sum(p.wall_seconds for p in periods),
+        tracked=sum(p.tracked_seconds for p in periods),
+        untracked=sum(p.untracked_seconds for p in periods),
+        inactive=sum(p.inactive_seconds for p in periods),
+        active=None if any(a is None for a in active) else sum(a or 0.0 for a in active),
+    )
+
+
+def span_counters(
+    machine: Iterable[MachineSlot],
+    start: datetime,
+    end: datetime,
+    day_start_hour: int,
+    tz: tzinfo,
+    mode: Mode = "day",
+    keep: Keep | None = None,
+) -> Counters:
+    """The totals of the machine pieces between start and end, period by period (see Counters)."""
+    return counters(build_timesheet([], mode, start, end, day_start_hour, tz, list(machine), keep))
+
+
 def _shown(keep: Keep | None, piece: MachineSlot) -> bool:
     """AFK-only time always shows; a task, or a tagged entry, shows when the filter keeps it."""
     if piece.task_key is None or keep is None:

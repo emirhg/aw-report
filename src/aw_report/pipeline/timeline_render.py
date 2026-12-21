@@ -74,6 +74,7 @@ if TYPE_CHECKING:
     from aw_report.pipeline.processors import ProductivityBreakdown
 from aw_report.pipeline.models import PeriodMetrics, TimeslotDuration
 from aw_report.pipeline.report_render import print_report_summary, print_report_totals
+from aw_report.pipeline.timesheet_render import Counters
 from aw_report.utils.formatting import (
     format_duration,
     format_duration_tracked_prod,
@@ -425,6 +426,7 @@ def print_timeline_report(
     tracked_activity: timedelta | None = None,
     productivity: ProductivityBreakdown | None = None,
     tz: tzinfo | None = None,
+    counters: Counters | None = None,
 ):
     """Print a timeline report: continuous time slots with date/week headers and totals.
 
@@ -585,6 +587,7 @@ def print_timeline_report(
         total_offline_time=total_offline_time,
         afk_time=total_afk_time,
         total_time_all=total_time_including_offline,
+        wall_clock=None if counters is None else timedelta(seconds=counters.wall),
     )
 
     if not normalized:
@@ -1076,4 +1079,5 @@ def print_timeline_report(
         first_event_time=first_event_time,
         last_event_time=last_event_time,
         productivity=productivity,
+        counters=counters,
     )

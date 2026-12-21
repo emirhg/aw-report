@@ -824,6 +824,26 @@ def _run(profiler: StageProfiler):
     # 2. Year consolidation (--by-year) hangs/timeouts: Possible O(n^2) or infinite loop
     #    Likely in period grouping or consolidation logic when spanning 56+ years of history
     #    Fix needed: Performance audit of consolidate_by_period() for large datasets
+    # The timesheet's counter rules on the unfiltered timeslots (the machine's activity), one
+    # period per day, so Wall Clock is the sum of the days' spans. The project filter decides
+    # what is Tracked and Active.
+    from aw_report.pipeline.timesheet_render import machine_slots_from_timeslots, span_counters
+
+    def _keep(project: str, task: str) -> bool:
+        return event_filter.should_include_entry(
+            {"project": project, "task": task, "type": "regular"}
+        )
+
+    totals_counters = span_counters(
+        machine_slots_from_timeslots(report_slots),
+        start_time,
+        end_time,
+        day_start_hour,
+        local_zoneinfo(resolved_settings.timezone),
+        mode="day",
+        keep=_keep,
+    )
+
     profiler.checkpoint(f"Starting rendering phase with {len(display_slots)} slots")
     if grouping_mode in ["day", "week", "month", "year"]:
         from aw_report.pipeline.timeline_render import print_timeline_report
@@ -854,6 +874,7 @@ def _run(profiler: StageProfiler):
             day_start_hour=day_start_hour,
             tracked_activity=tracked_activity_from_slots,
             total_break=slot_break_time,
+            counters=totals_counters,
         )
     else:
         # Hierarchical (--by-project) report: use slot-based AFK/Offline calculations for
@@ -896,6 +917,7 @@ def _run(profiler: StageProfiler):
             distracting_time=context.metrics.distracting_time,
             unscored_time=context.metrics.unscored_time,
             productivity=productivity_breakdown,
+            counters=totals_counters,
             sort_by_duration=args.sort_by_duration,
             sort_by_score=not args.sort_alphabetically,
             current_session_start=context.metrics.current_session_start,
