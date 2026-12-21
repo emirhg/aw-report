@@ -214,6 +214,7 @@ aw-report :today --no-productivity
 
 TOTALS is a table of the period's time. The rows are the parts of the wall clock; the columns are the
 totals they feed. A `*` marks the rows that count in Tracked, and the Tracked total is their sum.
+The Productive, Unproductive and Undefined rows are the window-category split of Active and AFK events.
 The same counters are used by the timesheet (see "Timesheet" above):
 
 ```
@@ -221,12 +222,16 @@ TOTALS
 ────────────────────────────────────────────────────────────────────────────────
                                Wall Clock      Tracked
 Active                           10:52:34     10:52:34  *
+  Productive                     00:00:00     00:00:00  *
+  Unproductive                   00:00:00     00:00:00  *
+  Undefined                      10:50:52     10:50:52  *
 Inactive                         55:03:34           --
   AFK events                     01:50:28     01:50:28  *
+  Productive                     00:00:00     00:00:00  *
+  Unproductive                   00:00:00     00:00:00  *
+  Undefined                      01:50:28     01:50:28  *
   Untracked                      53:13:05           --
 Total                            65:56:08     12:43:03
-  Active: productive 00:00:00, unproductive 00:00:00, undefined 10:50:52
-  AFK events: productive 00:00:00, unproductive 00:00:00, undefined 01:50:28
 Break Time                                      53:14:43
 ```
 
@@ -238,9 +243,9 @@ Break Time                                      53:14:43
 - Offline work has events and no AFK event, so it is counted in Active (the Offline line is shown
   separately when present).
 
-The productivity lines split Active and AFK events by window category: a positive score is productive,
-a negative score is unproductive, zero or no score is undefined. They are computed from single-state
-slots, so they can differ slightly from the table.
+A window category with a positive score is productive, a negative one unproductive, and zero or no
+score is undefined. The split is computed from single-state slots, so its parts can add up to less than
+the parent row.
 
 ### Common Patterns
 
