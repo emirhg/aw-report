@@ -208,12 +208,14 @@ aw-report :today --exclude-afk
 # Show only productive activities (hide communication, social media, etc.)
 aw-report :today --min-score 5
 
-# Skip the productive / unproductive / undefined split in TOTALS
-aw-report :today --no-productivity
+# Classify the tracked time as productive / unproductive / undefined in TOTALS
+# (needs the categories file and window data; fails when either is missing)
+aw-report :today --productivity
 ```
 
 TOTALS is a table of the period's time. The rows are the parts of the wall clock; the columns are the
-dimensions of that time. The same counters are used by the timesheet (see "Timesheet" above):
+dimensions of that time (the three split columns appear with `--productivity`). The same counters
+are used by the timesheet (see "Timesheet" above):
 
 ```
 TOTALS
@@ -230,14 +232,16 @@ Break Time                                      53:14:43
 - **Active**: tracked time with no AFK event. **Inactive**: untracked time plus AFK-event time.
   Active + Inactive = Wall Clock.
 - **Tracked**: time with any event, Active plus AFK events. **Untracked**: wall clock minus Tracked.
-- **Productive, Unproductive, Undefined**: the window-category split of the tracked time. A category
-  with a positive score is productive, a negative one unproductive, zero or none is undefined.
-  Undefined is what is left, so the three add up to Tracked on every tracked row.
+- **Productive, Unproductive, Undefined**: the window-category split of the tracked time, shown with
+  `--productivity`. A category with a positive score is productive, a negative one unproductive, zero
+  or none is undefined. Undefined is what is left, so the three add up to Tracked on every tracked row.
 - Without the `afk` source Active and AFK events show `--`, and Inactive equals Untracked.
 - Wall Clock is the sum of the days' spans: the nights between days are not counted.
 - Offline work has events and no AFK event, so it is counted in Active, and as Undefined when no
   window data scores it. The Offline line is shown separately when present.
-- `--no-productivity` leaves out the three split columns.
+- Without `--productivity` (the default) the three split columns are left out. With it, the run fails
+  with an error when the categories file (`--categories`) is missing, when the period has no window
+  events, or when `--source` leaves out the window source.
 
 ### Common Patterns
 

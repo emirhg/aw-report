@@ -30,8 +30,8 @@ Window events are used for two things:
 
 ### Proposal
 
-- The productivity breakdown is on by default and needs the full window bucket, so the full fetch is
-  the default. Lazy fetching would apply only with `--no-productivity` and `--detail-level` below 3.
+- The productivity breakdown is off by default (`--productivity` turns it on) and needs the full window
+  bucket. Lazy fetching would apply only without `--productivity` and with `--detail-level` below 3.
   Measured cost of the breakdown on `:week`: about 2% (58.7s vs 59.8s).
   Also consider the rules in `should_skip_window_bucket()` for `--app` and project grouping.
 - Otherwise fetch windows only for time ranges that lack AFK coverage, reusing
