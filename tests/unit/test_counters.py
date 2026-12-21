@@ -84,59 +84,59 @@ def test_a_filtered_out_task_leaves_tracked_and_active():
     assert result.wall == 2 * 3600
 
 
-def test_the_table_marks_the_rows_that_feed_tracked():
+def _table(counters: Counters, productivity=None) -> list[list[str]]:
     buffer = StringIO()
-    counters = Counters(
-        wall=3 * 3600, tracked=2 * 3600, untracked=3600, inactive=2 * 3600, active=3600
-    )
     with redirect_stdout(buffer):
-        print_totals_table(counters, None)
-    lines = buffer.getvalue().splitlines()
-    assert lines[0].split() == ["Wall", "Clock", "Tracked"]
-    marked = [line.split()[0] for line in lines if line.rstrip().endswith("*")]
-    assert marked == ["Active", "AFK"]
-    assert lines[-1].split() == ["Total", "03:00:00", "02:00:00"]
+        print_totals_table(counters, productivity)
+    return [line.split() for line in buffer.getvalue().splitlines()]
 
 
-def test_the_table_without_afk_shows_dashes_for_the_active_rows():
-    buffer = StringIO()
-    counters = Counters(wall=3600, tracked=3600, untracked=0, inactive=0, active=None)
-    with redirect_stdout(buffer):
-        print_totals_table(counters, None)
-    rows = {line.split()[0]: line.split() for line in buffer.getvalue().splitlines()[1:5]}
-    assert rows["Active"] == ["Active", "--", "--"]
-    assert rows["AFK"] == ["AFK", "events", "--", "--"]
+def _seconds(text: str) -> int:
+    hours, minutes, seconds = (int(part) for part in text.split(":"))
+    return hours * 3600 + minutes * 60 + seconds
 
 
-def test_the_productivity_split_is_a_tree_under_active_and_afk_events():
-    buffer = StringIO()
+def test_the_table_has_one_column_per_dimension_and_rows_for_the_parts():
     counters = Counters(
         wall=3 * 3600, tracked=2 * 3600, untracked=3600, inactive=2 * 3600, active=3600
     )
     productivity = ProductivityBreakdown(
         active_productive=timedelta(minutes=20),
         active_unproductive=timedelta(minutes=10),
-        active_undefined=timedelta(minutes=30),
-        afk_productive=timedelta(0),
-        afk_unproductive=timedelta(0),
-        afk_undefined=timedelta(hours=1),
     )
-    with redirect_stdout(buffer):
-        print_totals_table(counters, productivity)
-    rows = [line.split() for line in buffer.getvalue().splitlines()[1:]]
-    labels = [row[0] if row[0] != "AFK" else "AFK events" for row in rows]
-    assert labels == [
-        "Active",
-        "Productive",
-        "Unproductive",
-        "Undefined",
-        "Inactive",
-        "AFK events",
-        "Productive",
-        "Unproductive",
-        "Undefined",
-        "Untracked",
-        "Total",
-    ]
-    assert rows[1][1:3] == ["00:20:00", "00:20:00"]
-    assert rows[8][1:3] == ["01:00:00", "01:00:00"]
+    rows = _table(counters, productivity)
+    assert rows[0] == ["Wall", "Clock", "Tracked", "Productive", "Unproductive", "Undefined"]
+    assert [row[0] for row in rows[1:]] == ["Active", "Inactive", "AFK", "Untracked", "Total"]
+    assert rows[1][1:] == ["01:00:00", "01:00:00", "00:20:00", "00:10:00", "00:30:00"]
+    assert rows[2][1:] == ["02:00:00", "--", "--", "--", "--"]  # Inactive: no tracked split
+    assert rows[5][1:] == ["03:00:00", "02:00:00", "00:20:00", "00:10:00", "01:30:00"]
+
+
+def test_productive_unproductive_and_undefined_add_up_to_tracked_on_every_tracked_row():
+    counters = Counters(
+        wall=3 * 3600, tracked=2 * 3600, untracked=3600, inactive=2 * 3600, active=3600
+    )
+    productivity = ProductivityBreakdown(
+        active_productive=timedelta(minutes=20),
+        active_unproductive=timedelta(minutes=10),
+        afk_productive=timedelta(minutes=5),
+        afk_unproductive=timedelta(minutes=15),
+    )
+    rows = _table(counters, productivity)
+    for row in (rows[1], rows[3], rows[5]):  # Active, AFK events, Total
+        tracked, productive, unproductive, undefined = (_seconds(v) for v in row[-4:])
+        assert productive + unproductive + undefined == tracked
+
+
+def test_the_table_without_afk_shows_dashes_for_the_active_rows():
+    counters = Counters(wall=3600, tracked=3600, untracked=0, inactive=0, active=None)
+    rows = _table(counters, None)
+    assert rows[1] == ["Active", "--", "--"]
+    assert rows[2] == ["Inactive", "00:00:00", "--"]
+    assert rows[3] == ["AFK", "events", "--", "--"]
+
+
+def test_the_table_without_productivity_has_no_split_columns():
+    counters = Counters(wall=3600, tracked=3600, untracked=0, inactive=0, active=3600)
+    rows = _table(counters, None)
+    assert rows[0] == ["Wall", "Clock", "Tracked"]

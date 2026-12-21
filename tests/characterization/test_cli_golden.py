@@ -187,7 +187,7 @@ def test_unreachable_server_degrades_without_crashing(monkeypatch, capsys):
     assert code == 0
     assert "No activity found for the specified period." in out
     totals = [line.split() for line in out.splitlines() if line.startswith("Total ")]
-    assert totals == [["Total", "00:00:00", "00:00:00"]]
+    assert totals == [["Total", *["00:00:00"] * 5]]
 
 
 def test_project_flag_swallowing_period_token_is_rejected(monkeypatch, capsys):
