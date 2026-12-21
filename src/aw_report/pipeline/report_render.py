@@ -257,6 +257,8 @@ def print_totals_table(counters: Counters, productivity: ProductivityBreakdown |
     Wall Clock is Active plus Inactive, and Inactive is AFK events plus Untracked. Tracked is
     Active plus AFK events. A ``*`` marks the rows that feed Tracked; the Tracked total is their
     sum. Without the afk source Active and AFK events show "--", and Inactive is the untracked time.
+    The productivity split (Productive, Unproductive, Undefined) is a tree under Active and under
+    AFK events: its rows feed Tracked with their parent.
     """
 
     def cell(value: float | None) -> str:
@@ -267,33 +269,43 @@ def print_totals_table(counters: Counters, productivity: ProductivityBreakdown |
     fed = "*" if active is not None else ""
     label_width = 28
     value_width = 13
-    print(f"{'':<{label_width}}{'Wall Clock':>{value_width}}{'Tracked':>{value_width}}")
-    rows = [
-        ("Active", active, active, fed),
-        ("Inactive", counters.inactive, None, ""),
-        ("  AFK events", afk, afk, fed),
-        ("  Untracked", counters.untracked, None, ""),
-    ]
-    for label, wall, tracked, mark in rows:
+
+    def row(label: str, wall: float | None, tracked: float | None, mark: str = "") -> None:
         print(
             f"{label:<{label_width}}{cell(wall):>{value_width}}"
             f"{cell(tracked):>{value_width}}  {mark}".rstrip()
         )
-    print(
-        f"{'Total':<{label_width}}{cell(counters.wall):>{value_width}}"
-        f"{cell(counters.tracked):>{value_width}}"
-    )
+
+    def split(parent_label: str, values: list[tuple[str, float]], mark: str) -> None:
+        for name, seconds in values:
+            row(f"  {name}", seconds, seconds, mark)
+
+    print(f"{'':<{label_width}}{'Wall Clock':>{value_width}}{'Tracked':>{value_width}}")
+    row("Active", active, active, fed)
     if productivity is not None and active is not None:
-        print(
-            f"  Active: productive {format_duration(productivity.active_productive)}, "
-            f"unproductive {format_duration(productivity.active_unproductive)}, "
-            f"undefined {format_duration(productivity.active_undefined)}"
+        split(
+            "Active",
+            [
+                ("Productive", productivity.active_productive.total_seconds()),
+                ("Unproductive", productivity.active_unproductive.total_seconds()),
+                ("Undefined", productivity.active_undefined.total_seconds()),
+            ],
+            fed,
         )
-        print(
-            f"  AFK events: productive {format_duration(productivity.afk_productive)}, "
-            f"unproductive {format_duration(productivity.afk_unproductive)}, "
-            f"undefined {format_duration(productivity.afk_undefined)}"
+    row("Inactive", counters.inactive, None)
+    row("  AFK events", afk, afk, fed)
+    if productivity is not None and afk is not None:
+        split(
+            "AFK events",
+            [
+                ("Productive", productivity.afk_productive.total_seconds()),
+                ("Unproductive", productivity.afk_unproductive.total_seconds()),
+                ("Undefined", productivity.afk_undefined.total_seconds()),
+            ],
+            fed,
         )
+    row("  Untracked", counters.untracked, None)
+    row("Total", counters.wall, counters.tracked)
 
 
 def print_report_totals(

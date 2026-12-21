@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from io import StringIO
 from contextlib import redirect_stdout
 
+from aw_report.pipeline.processors import ProductivityBreakdown
 from aw_report.pipeline.report_render import print_totals_table
 from aw_report.pipeline.timesheet_render import Counters, MachineSlot, span_counters
 
@@ -105,3 +106,37 @@ def test_the_table_without_afk_shows_dashes_for_the_active_rows():
     rows = {line.split()[0]: line.split() for line in buffer.getvalue().splitlines()[1:5]}
     assert rows["Active"] == ["Active", "--", "--"]
     assert rows["AFK"] == ["AFK", "events", "--", "--"]
+
+
+def test_the_productivity_split_is_a_tree_under_active_and_afk_events():
+    buffer = StringIO()
+    counters = Counters(
+        wall=3 * 3600, tracked=2 * 3600, untracked=3600, inactive=2 * 3600, active=3600
+    )
+    productivity = ProductivityBreakdown(
+        active_productive=timedelta(minutes=20),
+        active_unproductive=timedelta(minutes=10),
+        active_undefined=timedelta(minutes=30),
+        afk_productive=timedelta(0),
+        afk_unproductive=timedelta(0),
+        afk_undefined=timedelta(hours=1),
+    )
+    with redirect_stdout(buffer):
+        print_totals_table(counters, productivity)
+    rows = [line.split() for line in buffer.getvalue().splitlines()[1:]]
+    labels = [row[0] if row[0] != "AFK" else "AFK events" for row in rows]
+    assert labels == [
+        "Active",
+        "Productive",
+        "Unproductive",
+        "Undefined",
+        "Inactive",
+        "AFK events",
+        "Productive",
+        "Unproductive",
+        "Undefined",
+        "Untracked",
+        "Total",
+    ]
+    assert rows[1][1:3] == ["00:20:00", "00:20:00"]
+    assert rows[8][1:3] == ["01:00:00", "01:00:00"]
