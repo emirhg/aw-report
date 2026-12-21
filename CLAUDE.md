@@ -127,19 +127,20 @@ Module-level descriptions with line counts are in `index.txt`.
 - **Sources are read only through `core/events.py::get_events`** (it degrades to an empty list
   with a warning when ActivityWatch is unreachable).
 
-Time metrics (domain definitions, keep them consistent in code and output):
-- **Online time**: AFK bucket total, AFK plus not-AFK.
-- **Active time** (timesheet): tracked time (any event of a read source) with no AFK event. Needs
-  the afk source; `--` without it.
-- **Offline time**: work done while the machine was off, for offline-tagged tasks only.
-- **Inactive time** (timesheet): untracked time (no event of any read source) plus the time of AFK
-  events. Without the afk source it is the untracked time alone. Active + Inactive = Wall Clock when
-  the afk source is read.
+Time metrics (domain definitions, keep them consistent in code and output). The timeline TOTALS
+and the timesheet use the same counters (`span_counters` in `pipeline/timesheet_render.py`):
+- **Tracked**: time with any event of a read source (tasks, AFK, window, tagged entries).
+- **Active**: Tracked without an AFK event. Needs the afk source; `--` without it.
+- **Inactive**: untracked time plus AFK-event time. Without the afk source it is the untracked time.
+  Active + Inactive = Wall Clock when the afk source is read.
+- **Untracked**: Wall Clock minus Tracked. Tracked + Untracked = Wall Clock.
+- **Wall Clock**: the sum of the days' spans (check-out minus check-in per day).
+- **Offline time**: work done while the machine was off, for offline-tagged tasks. It has events and
+  no AFK event, so it is Active; the Offline line is shown separately.
 - **Tagged time** (timesheet with `--timeclock`): the timeclock entries inside inactive time. A shown
   entry is Tracked and Active (a task, not AFK), so it is counted once. A project filter that
   excludes an entry sends its time back to Inactive and Untracked.
   `+OFFLINE` billability is deferred (`docs/TIMECLOCK_TAGGING.md`).
-- `Total day = online + offline`.
 
 ## 7. Configuration
 
