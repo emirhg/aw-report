@@ -1,0 +1,6 @@
+{
+  "classes": [
+    {"name": ["Work", "Dev"], "rule": {"type": "regex", "regex": "VSCode"}, "data": {"score": 10}},
+    {"name": ["Social"], "rule": {"type": "regex", "regex": "Firefox"}, "data": {"score": -5}}
+  ]
+}

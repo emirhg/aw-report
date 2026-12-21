@@ -258,8 +258,8 @@ def print_totals_table(counters: Counters, productivity: ProductivityBreakdown |
     Active plus AFK events. Productive and Unproductive split the tracked rows by window category,
     and Undefined is what is left of a tracked row, so Productive + Unproductive + Undefined equals
     Tracked on every tracked row. Without the afk source Active and AFK events show "--", and
-    Inactive is the untracked time. Without productivity (``--no-productivity``) the three split
-    columns are left out.
+    Inactive is the untracked time. Without productivity (the default; ``--productivity`` turns it
+    on) the three split columns are left out.
     """
     label_width = 14
     value_width = 13

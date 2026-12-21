@@ -76,8 +76,8 @@ def test_unknown_source_is_an_error(monkeypatch, capsys):
     [
         (["--source", "afk", "--project", "Climb", DAY], "--project and --task need the tasks"),
         (["--source", "afk", "--task", "Refactor", DAY], "--project and --task need the tasks"),
-        (["--source", "tasks", "--app", "Firefox", DAY], "--app and --detail-level 3"),
-        (["--source", "tasks", "--detail-level", "3", DAY], "--app and --detail-level 3"),
+        (["--source", "tasks", "--app", "Firefox", DAY], "--app, --detail-level 3 and above and --productivity need the window source"),
+        (["--source", "tasks", "--detail-level", "3", DAY], "--app, --detail-level 3 and above and --productivity need the window source"),
     ],
 )
 def test_combinations_without_their_source_are_rejected(monkeypatch, capsys, argv, message):

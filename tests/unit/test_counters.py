@@ -1,8 +1,8 @@
 """The span counters: the totals of the timesheet rules, used by the TOTALS table."""
 
+from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
 from io import StringIO
-from contextlib import redirect_stdout
 
 from aw_report.pipeline.processors import ProductivityBreakdown
 from aw_report.pipeline.report_render import print_totals_table
@@ -140,3 +140,25 @@ def test_the_table_without_productivity_has_no_split_columns():
     counters = Counters(wall=3600, tracked=3600, untracked=0, inactive=0, active=3600)
     rows = _table(counters, None)
     assert rows[0] == ["Wall", "Clock", "Tracked"]
+
+
+def test_a_tracked_row_without_afk_has_no_split():
+    buffer = StringIO()
+    counters = Counters(wall=3600, tracked=3600, untracked=0, inactive=0, active=None)
+    productivity = ProductivityBreakdown()
+    with redirect_stdout(buffer):
+        print_totals_table(counters, productivity)
+    rows = [line.split() for line in buffer.getvalue().splitlines()]
+    assert rows[1] == ["Active", "--", "--", "--", "--", "--"]
+
+
+def test_fit_to_total_puts_the_whole_target_in_undefined_when_no_parts_have_time():
+    from aw_report.pipeline.processors import _fit_to_total
+
+    parts = {"productive": timedelta(0), "unproductive": timedelta(0), "undefined": timedelta(0)}
+    fitted = _fit_to_total(parts, timedelta(minutes=30))
+    assert fitted == {
+        "productive": timedelta(0),
+        "unproductive": timedelta(0),
+        "undefined": timedelta(minutes=30),
+    }

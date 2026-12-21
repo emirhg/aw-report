@@ -21,6 +21,7 @@ from tests.support.fake_aw import FakeActivityWatchClient, make_event
 from aw_report.cli import main as cli_main
 
 GOLDEN_DIR = Path(__file__).parent / "golden"
+CATEGORIES = Path(__file__).parent / "fixtures" / "categories.json"
 HOST = "testhost"
 DAY = "2026-08-30"  # Explicit day: no dependence on the wall clock
 
@@ -162,7 +163,7 @@ CASES = [
     ("exclude_app", ["--exclude-app", "Firefox", DAY]),
     ("sort_by_duration", ["--by-project", "--sort-by-duration", DAY]),
     ("sort_alphabetically", ["--by-project", "--sort-alphabetically", DAY]),
-    ("no_productivity", ["--no-productivity", DAY]),
+    ("productivity", ["--productivity", "--categories", str(CATEGORIES), DAY]),
     ("day_start_hour_6", ["--day-start-hour", "6", DAY]),
     ("app_and_project", ["--app", "Firefox", "--project", "Higuera", DAY]),
     ("app_and_task_by_project", ["--app", "VSCode", "--by-project", DAY]),
@@ -187,7 +188,7 @@ def test_unreachable_server_degrades_without_crashing(monkeypatch, capsys):
     assert code == 0
     assert "No activity found for the specified period." in out
     totals = [line.split() for line in out.splitlines() if line.startswith("Total ")]
-    assert totals == [["Total", *["00:00:00"] * 5]]
+    assert totals == [["Total", "00:00:00", "00:00:00"]]
 
 
 def test_project_flag_swallowing_period_token_is_rejected(monkeypatch, capsys):

@@ -124,9 +124,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--include-afk", action="store_true", help="Include AFK time in the report."
     )
     parser.add_argument(
-        "--no-productivity",
+        "--productivity",
         action="store_true",
-        help="Skip the productive/unproductive/undefined split of Active and AFK time in TOTALS.",
+        help=(
+            "Classify the tracked time by window category as productive, unproductive or "
+            "undefined (the TOTALS columns). Needs the categories file and window data; fails "
+            "when either is missing."
+        ),
     )
     parser.add_argument(
         "--seconds",

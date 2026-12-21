@@ -5,6 +5,7 @@ Handles all argument parsing, data fetching, processing, and report generation.
 """
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -106,8 +107,9 @@ def _compute_app_bounded_ranges(
 
 
 def _needs_window(args: argparse.Namespace) -> bool:
-    """True when the requested output needs window events (app filters, detail 3 and above)."""
-    return bool(args.app or args.exclude_app or args.detail_level >= 3)
+    """True when the requested output needs window events (app filters, detail 3 and above,
+    productivity classification)."""
+    return bool(args.app or args.exclude_app or args.detail_level >= 3 or args.productivity)
 
 
 def main():
@@ -195,11 +197,23 @@ def _run(profiler: StageProfiler):
         return 1
     if args.format != "timesheet" and "window" not in sources and _needs_window(args):
         print(
-            "Error: --app and --detail-level 3 and above need the window source "
+            "Error: --app, --detail-level 3 and above and --productivity need the window source "
             "(--source includes window)",
             file=sys.stderr,
         )
         return 1
+    # --productivity: the categories file and window data must exist, or the run fails
+    if args.productivity:
+        if args.format == "timesheet":
+            print("Error: --productivity does not apply to --format timesheet", file=sys.stderr)
+            return 1
+        if not os.path.exists(args.categories):
+            print(
+                "Error: --productivity needs the categories file, not found at "
+                f"'{args.categories}'",
+                file=sys.stderr,
+            )
+            return 1
     # --timeclock: read the entries first, so a bad file fails before anything is fetched
     timeclock_entries = None
     if args.timeclock is not None:
@@ -484,6 +498,13 @@ def _run(profiler: StageProfiler):
     else:
         window_events = []
     profiler.checkpoint(f"Fetched {len(window_events)} window events")
+    if args.productivity and not window_events:
+        print(
+            "Error: --productivity found no window events in the period (the window bucket is "
+            "empty or not reported)",
+            file=sys.stderr,
+        )
+        return 1
 
     # Categorize all window events (including those during AFK periods)
     # This ensures the slot builder can extract categories for AFK slot details
@@ -748,7 +769,7 @@ def _run(profiler: StageProfiler):
     # Snapshot single-state slots for the productivity split BEFORE consolidation merges
     # online/AFK/offline states into one slot (consolidated spans dilute window coverage)
     productivity_source_slots: list[ReportTimelineSlot] | None = None
-    if not args.no_productivity:
+    if args.productivity:
         productivity_source_slots = list(display_slots)
 
     # Session consolidation (--consolidate): consecutive slots of the same task merge into one
