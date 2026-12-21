@@ -213,39 +213,31 @@ aw-report :today --no-productivity
 ```
 
 TOTALS is a table of the period's time. The rows are the parts of the wall clock; the columns are the
-totals they feed. A `*` marks the rows that count in Tracked, and the Tracked total is their sum.
-The Productive, Unproductive and Undefined rows are the window-category split of Active and AFK events.
-The same counters are used by the timesheet (see "Timesheet" above):
+dimensions of that time. The same counters are used by the timesheet (see "Timesheet" above):
 
 ```
 TOTALS
 ────────────────────────────────────────────────────────────────────────────────
-                               Wall Clock      Tracked
-Active                           10:52:34     10:52:34  *
-  Productive                     00:00:00     00:00:00  *
-  Unproductive                   00:00:00     00:00:00  *
-  Undefined                      10:50:52     10:50:52  *
-Inactive                         55:03:34           --
-  AFK events                     01:50:28     01:50:28  *
-  Productive                     00:00:00     00:00:00  *
-  Unproductive                   00:00:00     00:00:00  *
-  Undefined                      01:50:28     01:50:28  *
-  Untracked                      53:13:05           --
-Total                            65:56:08     12:43:03
+                 Wall Clock      Tracked   Productive Unproductive    Undefined
+Active             10:52:34     10:52:34     00:00:00     00:00:00     10:52:34
+Inactive           55:03:34           --           --           --           --
+  AFK events       01:50:28     01:50:28     00:00:00     00:00:00     01:50:28
+  Untracked        53:13:05           --           --           --           --
+Total              65:56:08     12:43:03     00:00:00     00:00:00     12:43:03
 Break Time                                      53:14:43
 ```
 
 - **Active**: tracked time with no AFK event. **Inactive**: untracked time plus AFK-event time.
   Active + Inactive = Wall Clock.
 - **Tracked**: time with any event, Active plus AFK events. **Untracked**: wall clock minus Tracked.
+- **Productive, Unproductive, Undefined**: the window-category split of the tracked time. A category
+  with a positive score is productive, a negative one unproductive, zero or none is undefined.
+  Undefined is what is left, so the three add up to Tracked on every tracked row.
 - Without the `afk` source Active and AFK events show `--`, and Inactive equals Untracked.
 - Wall Clock is the sum of the days' spans: the nights between days are not counted.
-- Offline work has events and no AFK event, so it is counted in Active (the Offline line is shown
-  separately when present).
-
-A window category with a positive score is productive, a negative one unproductive, and zero or no
-score is undefined. The split is computed from single-state slots, so its parts can add up to less than
-the parent row.
+- Offline work has events and no AFK event, so it is counted in Active, and as Undefined when no
+  window data scores it. The Offline line is shown separately when present.
+- `--no-productivity` leaves out the three split columns.
 
 ### Common Patterns
 
